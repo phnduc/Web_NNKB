@@ -1,0 +1,33 @@
+{
+  "port": 5126,
+  "frontendOrigin": "http://localhost:5173",
+  "vnpay": {
+    "tmnCode": "",
+    "hashSecret": "",
+    "baseUrl": "https://sandbox.vnpayment.vn/paymentv2/vpcpay.html",
+    "version": "2.1.0",
+    "command": "pay",
+    "currCode": "VND",
+    "locale": "vn",
+    "returnUrl": "",
+    "useMockWhenUnconfigured": true
+  },
+  "bankTransfer": {
+    "bankCode": "MB",
+    "bankName": "MB Bank (Ngân hàng Quân Đội)",
+    "bankBin": "970422",
+    "accountNumber": "",
+    "accountName": "",
+    "transferPrefix": "CAFENANG DH",
+    "sepayWebhookApiKey": ""
+  },
+  "coffeeAi": {
+    "provider": "Gemini",
+    "apiKey": "",
+    "model": "gemini-3.5-flash-lite",
+    "openAiEndpoint": "https://api.openai.com/v1/chat/completions",
+    "maxOutputTokens": 160,
+    "maxInputChars": 200,
+    "cacheMinutes": 30
+  }
+}
