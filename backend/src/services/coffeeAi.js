@@ -70,7 +70,7 @@ function fmtIsoLocalMinute(d) {
 }
 
 function getBookedTableIdsForTime(targetDate) {
-  const rows = db.prepare("SELECT CafeTableId, ReservationTime FROM TableReservations WHERE Status != 'Đã hủy'").all();
+  const rows = db.prepare("SELECT CafeTableId, ReservationTime FROM TableReservations WHERE Status NOT IN ('Đã hủy', 'Hoàn thành')").all();
   const targetMs = targetDate.getTime();
   const conflictMs = SLOT_CONFLICT_MINUTES * 60 * 1000;
   const set = new Set();
@@ -78,6 +78,36 @@ function getBookedTableIdsForTime(targetDate) {
     const ms = new Date(r.ReservationTime).getTime();
     if (!Number.isNaN(ms) && Math.abs(ms - targetMs) < conflictMs) {
       set.add(r.CafeTableId);
+    }
+  }
+
+  // Bàn đang có đơn gọi món tại bàn (QR) chưa thanh toán/hoàn thành cũng được tính là đang có khách
+  const activeOrders = db
+    .prepare(`
+      SELECT TableNumber, CreatedAt
+      FROM Orders
+      WHERE TableNumber IS NOT NULL
+        AND trim(TableNumber) != ''
+        AND PaidAt IS NULL
+        AND Status NOT LIKE '%Đã thanh toán%'
+        AND Status NOT LIKE '%Hoàn thành%'
+        AND lower(Status) NOT LIKE '%hủy%'
+    `)
+    .all();
+  const nowMs = Date.now();
+  const occupyMs = 120 * 60 * 1000;
+  if (activeOrders.length) {
+    const tableIdByCode = new Map(
+      db.prepare('SELECT Id, TableNumber FROM CafeTables').all().map((t) => [String(t.TableNumber).toUpperCase(), t.Id])
+    );
+    for (const o of activeOrders) {
+      const code = String(o.TableNumber || '').trim().toUpperCase();
+      const tid = tableIdByCode.get(code);
+      if (!tid) continue;
+      const createdMs = new Date(o.CreatedAt).getTime();
+      if (Math.abs(targetMs - nowMs) <= occupyMs || (!Number.isNaN(createdMs) && Math.abs(targetMs - createdMs) < conflictMs)) {
+        set.add(tid);
+      }
     }
   }
   return set;

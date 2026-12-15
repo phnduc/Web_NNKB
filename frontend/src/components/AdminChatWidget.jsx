@@ -1,10 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import { useRealtime } from '../context/RealtimeContext';
 
+const THREADS_PER_PAGE = 10;
+
 export default function AdminChatWidget() {
   const { socketRef, connected } = useRealtime();
   const [open, setOpen] = useState(false);
   const [threads, setThreads] = useState([]);
+  const [threadPage, setThreadPage] = useState(1);
   const [selectedKey, setSelectedKey] = useState('');
   const [messages, setMessages] = useState([]);
   const [input, setInput] = useState('');
@@ -91,6 +94,18 @@ export default function AdminChatWidget() {
 
   const totalUnread = threads.reduce((sum, t) => sum + Number(t.unreadCount || 0), 0);
   const selectedThread = threads.find((t) => t.conversationKey === selectedKey);
+  const totalThreadPages = Math.max(1, Math.ceil(threads.length / THREADS_PER_PAGE));
+  const safeThreadPage = Math.min(threadPage, totalThreadPages);
+  const pagedThreads = threads.slice(
+    (safeThreadPage - 1) * THREADS_PER_PAGE,
+    safeThreadPage * THREADS_PER_PAGE
+  );
+
+  useEffect(() => {
+    if (threadPage > totalThreadPages) {
+      setThreadPage(totalThreadPages);
+    }
+  }, [threadPage, totalThreadPages]);
 
   return (
     <div className="position-fixed" style={{ right: '1.4rem', bottom: '1.4rem', zIndex: 1060 }}>
@@ -121,30 +136,58 @@ export default function AdminChatWidget() {
             <button type="button" onClick={() => setOpen(false)} className="btn-close btn-close-white" aria-label="Đóng" />
           </div>
 
-          <div className="d-flex" style={{ height: 380 }}>
+          <div className="d-flex" style={{ height: 400 }}>
             {threads.length >= 1 && (
-              <div className="border-end bg-light" style={{ width: 185, overflowY: 'auto', flexShrink: 0 }}>
-                <div className="p-2 small fw-bold text-muted border-bottom">
-                  Khách hàng {totalUnread > 0 && <span className="badge bg-danger rounded-pill ms-1">{totalUnread}</span>}
+              <div className="border-end bg-light d-flex flex-column" style={{ width: 200, flexShrink: 0 }}>
+                <div className="p-2 small fw-bold text-muted border-bottom d-flex justify-content-between align-items-center">
+                  <span>Khách ({threads.length})</span>
+                  {totalUnread > 0 && <span className="badge bg-danger rounded-pill">{totalUnread}</span>}
                 </div>
-                {threads.map((t) => {
-                  const uCount = Number(t.unreadCount || 0);
-                  const active = t.conversationKey === selectedKey;
-                  return (
-                    <button
-                      key={t.conversationKey}
-                      type="button"
-                      onClick={() => selectThread(t.conversationKey)}
-                      className={`w-100 text-start border-0 border-bottom p-2 ${active ? 'bg-warning bg-opacity-25' : 'bg-transparent'}`}
-                    >
-                      <div className="d-flex justify-content-between align-items-center gap-1">
-                        <span className={`small text-truncate ${uCount > 0 ? 'fw-bold text-dark' : 'fw-semibold'}`}>{t.customerDisplayName}</span>
-                        {uCount > 0 && <span className="badge bg-danger rounded-pill">{uCount}</span>}
-                      </div>
-                      <div className="text-muted text-truncate" style={{ fontSize: '0.74rem' }}>{t.lastMessage}</div>
-                    </button>
-                  );
-                })}
+                <div className="flex-grow-1" style={{ overflowY: 'auto' }}>
+                  {pagedThreads.map((t) => {
+                    const uCount = Number(t.unreadCount || 0);
+                    const active = t.conversationKey === selectedKey;
+                    return (
+                      <button
+                        key={t.conversationKey}
+                        type="button"
+                        onClick={() => selectThread(t.conversationKey)}
+                        className={`w-100 text-start border-0 border-bottom p-2 ${active ? 'bg-warning bg-opacity-25' : 'bg-transparent'}`}
+                      >
+                        <div className="d-flex justify-content-between align-items-center gap-1">
+                          <span className={`small text-truncate ${uCount > 0 ? 'fw-bold text-dark' : 'fw-semibold'}`}>{t.customerDisplayName}</span>
+                          {uCount > 0 && <span className="badge bg-danger rounded-pill">{uCount}</span>}
+                        </div>
+                        <div className="text-muted text-truncate" style={{ fontSize: '0.74rem' }}>{t.lastMessage}</div>
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="border-top bg-white px-2 py-1 d-flex justify-content-between align-items-center" style={{ fontSize: '0.72rem' }}>
+                  <button
+                    type="button"
+                    disabled={safeThreadPage <= 1}
+                    onClick={() => setThreadPage((p) => Math.max(1, p - 1))}
+                    className="btn btn-outline-secondary btn-sm py-0 px-2"
+                    style={{ fontSize: '0.72rem', lineHeight: 1.4 }}
+                    title="Trang trước"
+                  >
+                    ‹
+                  </button>
+                  <span className="text-muted fw-semibold">
+                    Trang {safeThreadPage}/{totalThreadPages}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={safeThreadPage >= totalThreadPages}
+                    onClick={() => setThreadPage((p) => Math.min(totalThreadPages, p + 1))}
+                    className="btn btn-outline-secondary btn-sm py-0 px-2"
+                    style={{ fontSize: '0.72rem', lineHeight: 1.4 }}
+                    title="Trang sau"
+                  >
+                    ›
+                  </button>
+                </div>
               </div>
             )}
 

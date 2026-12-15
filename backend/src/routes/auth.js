@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import express from 'express';
 import { db } from '../db.js';
-import { buildMemberVouchers } from '../seedData.js';
+import { buildMemberVouchers, computeMembershipProfile } from '../seedData.js';
 import { hashPassword, verifyPassword, validateStrongPassword } from '../security/password.js';
 import {
   generateSecretKey,
@@ -288,6 +288,7 @@ router.get('/account/portal', requireAuth, async (req, res) => {
         customerName: o.CustomerName,
         phone: o.Phone,
         address: o.Address,
+        tableNumber: o.TableNumber || '',
         paymentMethod: o.PaymentMethod,
         status: o.Status,
         voucherCode: o.VoucherCode || '',
@@ -319,9 +320,11 @@ router.get('/account/portal', requireAuth, async (req, res) => {
     }));
 
   const completedOrders = orders.filter((o) => o.status.includes('Hoàn thành') || o.status.includes('Đã thanh toán'));
-  const totalSpent = orders.filter((o) => !o.status.toLowerCase().includes('hủy')).reduce((s, o) => s + o.total, 0);
-  const rewardPoints = Math.floor(totalSpent / 1000);
-  const memberTier = totalSpent >= 500000 ? 'Thành viên Vàng' : totalSpent >= 200000 ? 'Thành viên Bạc' : 'Thành viên Mới';
+  const validOrders = orders.filter((o) => !o.status.toLowerCase().includes('hủy'));
+  const totalSpent = validOrders.reduce((s, o) => s + o.total, 0);
+  const membership = computeMembershipProfile(validOrders.length, totalSpent);
+  const rewardPoints = membership.rewardPoints;
+  const memberTier = membership.currentTier.name;
   const daysSincePasswordChange = Math.max(0, Math.floor((Date.now() - new Date(user.PasswordChangedAt).getTime()) / (24 * 3600 * 1000)));
   const activeReservationsCount = reservations.filter((r) => r.status !== 'Đã hủy' && r.status !== 'Hoàn thành').length;
 
@@ -346,15 +349,17 @@ router.get('/account/portal', requireAuth, async (req, res) => {
       isTwoFactorEnabled: user.IsTwoFactorEnabled === 1
     },
     memberTier,
+    membership,
     rewardPoints,
     totalOrdersCount: orders.length,
+    validOrdersCount: validOrders.length,
     completedOrdersCount: completedOrders.length,
     totalSpent,
     daysSincePasswordChange,
     activeReservationsCount,
     orders,
     reservations,
-    vouchers: buildMemberVouchers(orders.length, totalSpent),
+    vouchers: buildMemberVouchers(validOrders.length, totalSpent),
     pending2fa: pendingSetup
   });
 });

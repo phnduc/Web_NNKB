@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { apiFetch, formatDateTimeVi } from '../../api';
 import { useRealtime } from '../../context/RealtimeContext';
 import Pagination from '../../components/Pagination';
@@ -32,7 +33,6 @@ export default function AdminReservationsPage() {
   const updateResStatus = async (id, nextStatus) => {
     try {
       await apiFetch(`/api/admin/reservations/${id}/status`, { method: 'POST', body: { status: nextStatus } });
-      pushToast(`Đặt bàn #${id}`, `Đã chuyển sang "${nextStatus}"`, 'success');
       load(statusFilter, page);
     } catch (err) {
       pushToast('Lỗi cập nhật', err.message, 'danger');
@@ -194,7 +194,12 @@ export default function AdminReservationsPage() {
 
         <div className="col-lg-7">
           <div className="checkout-card h-100">
-            <h2 className="h5 fw-bold mb-3">Danh sách bàn hiện có ({data?.tables?.length || 0} bàn)</h2>
+            <div className="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
+              <h2 className="h5 fw-bold mb-0">Danh sách bàn hiện có ({data?.tables?.length || 0} bàn)</h2>
+              <Link to="/admin/table-qr" className="btn btn-sm btn-dark rounded-pill px-3">
+                📱 Xem &amp; In QR các bàn
+              </Link>
+            </div>
             <div className="table-responsive">
               <table className="table table-sm align-middle mb-0">
                 <thead className="table-light">

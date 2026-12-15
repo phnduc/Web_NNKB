@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
+import { apiFetch } from '../api';
 import { useAuth } from '../context/AuthContext';
 import { useCart } from '../context/CartContext';
 import { useRealtime } from '../context/RealtimeContext';
@@ -10,11 +11,25 @@ import ToastStack from './ToastStack';
 
 export default function CustomerLayout() {
   const { user, logout } = useAuth();
-  const { totalCount } = useCart();
-  const { onlineStats } = useRealtime();
+  const { totalCount, activeTable, setTableSession, clearTableSession } = useCart();
+  const { onlineStats, pushToast } = useRealtime();
   const navigate = useNavigate();
   const location = useLocation();
   const [bookingModal, setBookingModal] = useState({ open: false, time: '', guests: 2 });
+
+  // Hỗ trợ quét QR dạng ?table=B01 trên mọi trang khách hàng
+  useEffect(() => {
+    const params = new URLSearchParams(location.search);
+    const tableCode = params.get('table');
+    if (tableCode && tableCode.toUpperCase() !== activeTable?.tableNumber) {
+      apiFetch(`/api/reservations/table/${encodeURIComponent(tableCode)}`)
+        .then((res) => {
+          setTableSession(res.table);
+          pushToast(`🪑 Đang gọi món tại bàn ${res.table.tableNumber}`, `${res.table.name} · ${res.table.area}`, 'success');
+        })
+        .catch(() => {});
+    }
+  }, [location.search, activeTable?.tableNumber, setTableSession, pushToast]);
 
   // Tài khoản Admin luôn dùng giao diện Admin Control Center riêng
   useEffect(() => {
@@ -91,6 +106,42 @@ export default function CustomerLayout() {
             </div>
           </div>
         </nav>
+        {activeTable && (
+          <div
+            className="border-bottom"
+            style={{
+              background: 'linear-gradient(90deg, #fef3c7 0%, #fde68a 100%)',
+              color: '#451a03'
+            }}
+          >
+            <div className="container py-2 d-flex flex-wrap justify-content-between align-items-center gap-2">
+              <div className="d-flex align-items-center gap-2 small">
+                <span className="badge bg-dark text-warning rounded-pill px-3 py-1">
+                  🪑 Bàn {activeTable.tableNumber}
+                </span>
+                <strong>Đang gọi món tại bàn</strong>
+                <span className="d-none d-md-inline text-muted" style={{ color: '#78350f' }}>
+                  · {activeTable.name}{activeTable.area ? ` (${activeTable.area})` : ''}
+                </span>
+              </div>
+              <div className="d-flex align-items-center gap-2">
+                {totalCount > 0 && location.pathname !== '/checkout' && (
+                  <Link to="/checkout" className="btn btn-dark btn-sm rounded-pill px-3 fw-semibold">
+                    Lên đơn ngay ({totalCount} món)
+                  </Link>
+                )}
+                <button
+                  type="button"
+                  onClick={() => clearTableSession()}
+                  className="btn btn-outline-dark btn-sm rounded-pill px-2 py-0"
+                  title="Chuyển sang đặt giao hàng thông thường"
+                >
+                  Thoát bàn
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
       </header>
 
       <main className="container py-4 flex-grow-1">

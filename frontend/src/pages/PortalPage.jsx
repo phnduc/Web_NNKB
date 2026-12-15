@@ -20,7 +20,17 @@ export default function PortalPage({ adminMode = false }) {
   // Forms state
   const [fullName, setFullName] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
+  const [voucherFilter, setVoucherFilter] = useState('all'); // 'all' | 'unlocked' | 'locked'
   const [pwdForm, setPwdForm] = useState({ currentPassword: '', newPassword: '', confirmPassword: '' });
+
+  const copyVoucherCode = async (code) => {
+    try {
+      await navigator.clipboard.writeText(code);
+      pushToast('Đã sao chép mã', `Mã ${code} đã sẵn sàng dán ở bước Thanh toán!`, 'success');
+    } catch {
+      pushToast('Mã ưu đãi', code, 'info');
+    }
+  };
   const [pending2fa, setPending2fa] = useState(null);
   const [otpCode, setOtpCode] = useState('');
   const [backupCodes, setBackupCodes] = useState([]);
@@ -156,6 +166,7 @@ export default function PortalPage({ adminMode = false }) {
       ]
     : [
         { id: 'profile', label: 'Thông tin tài khoản' },
+        { id: 'tiers', label: '🏆 Hạng & Phần thưởng' },
         { id: 'orders', label: 'Lịch sử đơn hàng', badge: portal.totalOrdersCount },
         { id: 'search', label: 'Tìm kiếm đơn hàng' },
         { id: 'reservations', label: 'Thông tin đặt bàn', badge: portal.activeReservationsCount },
@@ -163,6 +174,11 @@ export default function PortalPage({ adminMode = false }) {
         { id: 'security', label: 'Bảo mật & 2FA' },
         { id: 'terms', label: 'Điều khoản & Chính sách' }
       ];
+
+  const membership = portal.membership;
+  const currentTier = membership?.currentTier;
+  const nextTier = membership?.nextTier;
+  const unlockedVouchersCount = portal.vouchers.filter((v) => v.isEligible).length;
 
   return (
     <>
@@ -181,30 +197,85 @@ export default function PortalPage({ adminMode = false }) {
       </section>
 
       {!isAdmin && (
-        <div className="portal-stats-row mb-4">
-          <div className="portal-stat-card">
-            <span className="portal-stat-card__label">Hạng thành viên</span>
-            <strong className="portal-stat-card__value">{portal.memberTier}</strong>
-            <span className="portal-stat-card__hint">{portal.rewardPoints} điểm Hạt Nắng</span>
+        <>
+          <div className="portal-stats-row mb-3">
+            <div className="portal-stat-card" style={{ cursor: 'pointer' }} onClick={() => setActiveTab('tiers')}>
+              <span className="portal-stat-card__label">Hạng thành viên</span>
+              <strong className="portal-stat-card__value">
+                {currentTier?.icon ? `${currentTier.icon} ` : ''}{portal.memberTier}
+              </strong>
+              <span className="portal-stat-card__hint">
+                {portal.rewardPoints} điểm Hạt Nắng (×{currentTier?.pointsMultiplier || 1})
+              </span>
+            </div>
+            <div className="portal-stat-card">
+              <span className="portal-stat-card__label">Tổng đơn hàng</span>
+              <strong className="portal-stat-card__value">{portal.totalOrdersCount} đơn</strong>
+              <span className="portal-stat-card__hint">{portal.completedOrdersCount} đơn đã hoàn thành</span>
+            </div>
+            <div className="portal-stat-card">
+              <span className="portal-stat-card__label">Tổng chi tiêu</span>
+              <strong className="portal-stat-card__value">{formatMoney(portal.totalSpent)}</strong>
+              <span className="portal-stat-card__hint">Đang mở {unlockedVouchersCount}/{portal.vouchers.length} voucher</span>
+            </div>
+            <div className="portal-stat-card">
+              <span className="portal-stat-card__label">Bảo mật 2 lớp (2FA)</span>
+              <strong className={`portal-stat-card__value ${user.isTwoFactorEnabled ? 'text-success' : 'text-warning'}`}>
+                {user.isTwoFactorEnabled ? 'Đang bật' : 'Chưa bật'}
+              </strong>
+              <span className="portal-stat-card__hint">Đổi mật khẩu {portal.daysSincePasswordChange} ngày trước</span>
+            </div>
           </div>
-          <div className="portal-stat-card">
-            <span className="portal-stat-card__label">Tổng đơn hàng</span>
-            <strong className="portal-stat-card__value">{portal.totalOrdersCount} đơn</strong>
-            <span className="portal-stat-card__hint">{portal.completedOrdersCount} đơn đã hoàn thành</span>
-          </div>
-          <div className="portal-stat-card">
-            <span className="portal-stat-card__label">Tổng chi tiêu</span>
-            <strong className="portal-stat-card__value">{formatMoney(portal.totalSpent)}</strong>
-            <span className="portal-stat-card__hint">Tích lũy tự động mỗi đơn</span>
-          </div>
-          <div className="portal-stat-card">
-            <span className="portal-stat-card__label">Bảo mật 2 lớp (2FA)</span>
-            <strong className={`portal-stat-card__value ${user.isTwoFactorEnabled ? 'text-success' : 'text-warning'}`}>
-              {user.isTwoFactorEnabled ? 'Đang bật' : 'Chưa bật'}
-            </strong>
-            <span className="portal-stat-card__hint">Đổi mật khẩu {portal.daysSincePasswordChange} ngày trước</span>
-          </div>
-        </div>
+
+          {membership && (
+            <div
+              className="checkout-card mb-4 py-3"
+              style={{
+                background: 'linear-gradient(135deg, #fffbeb 0%, #fef3c7 100%)',
+                border: '1px solid #f59e0b'
+              }}
+            >
+              <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+                <div className="d-flex align-items-center gap-2 flex-wrap">
+                  <span
+                    className="badge rounded-pill px-3 py-2 fs-6"
+                    style={{ background: currentTier.bg, color: currentTier.color, border: `1px solid ${currentTier.color}` }}
+                  >
+                    {currentTier.icon} {currentTier.name}
+                  </span>
+                  <span className="small fw-semibold">
+                    {nextTier ? (
+                      <>
+                        Còn thiếu <strong>{formatMoney(membership.remainingSpent)}</strong> (hoặc <strong>{membership.remainingOrders} đơn</strong>) để lên{' '}
+                        <strong>{nextTier.icon} {nextTier.name}</strong>
+                      </>
+                    ) : (
+                      <>🎉 Bạn đã đạt hạng cao nhất và mở khóa toàn bộ <strong>{portal.vouchers.length} voucher VIP</strong>!</>
+                    )}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('tiers')}
+                  className="btn btn-sm btn-dark rounded-pill px-3 fw-semibold"
+                >
+                  Xem quyền lợi các mốc →
+                </button>
+              </div>
+              <div className="progress" style={{ height: 10, borderRadius: 999, background: 'rgba(180,83,9,0.15)' }}>
+                <div
+                  className="progress-bar"
+                  role="progressbar"
+                  style={{
+                    width: `${membership.progressPercent}%`,
+                    background: 'linear-gradient(90deg, #d97706 0%, #f59e0b 100%)',
+                    borderRadius: 999
+                  }}
+                />
+              </div>
+            </div>
+          )}
+        </>
       )}
 
       {notice.text && (
@@ -297,7 +368,12 @@ export default function PortalPage({ adminMode = false }) {
                   {portal.orders.map((o) => (
                     <div key={o.orderId} className="border rounded-3 p-3">
                       <div className="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-1">
-                        <strong>Đơn #{o.orderId} · {formatDateTimeVi(o.createdAt)}</strong>
+                        <div className="d-flex align-items-center flex-wrap gap-2">
+                          <strong>Đơn #{o.orderId} · {formatDateTimeVi(o.createdAt)}</strong>
+                          {o.tableNumber && (
+                            <span className="badge bg-warning text-dark rounded-pill">🪑 Bàn {o.tableNumber}</span>
+                          )}
+                        </div>
                         <span className="badge bg-dark">{o.status}</span>
                       </div>
                       <div className="small text-muted mb-2">{o.items.map((i) => `${i.quantity}× ${i.name}`).join(' · ')}</div>
@@ -339,7 +415,7 @@ export default function PortalPage({ adminMode = false }) {
           {activeTab === 'reservations' && !isAdmin && (
             <div className="checkout-card">
               <div className="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
-                <h3 className="h5 fw-bold mb-0">Thông tin đặt bàn (Mới nhất ở trên)</h3>
+                <h3 className="h5 fw-bold mb-0">Thông tin đặt bàn</h3>
                 <button type="button" onClick={() => outletCtx.openBooking?.()} className="btn btn-sm btn-dark rounded-pill px-3">
                   + Đặt thêm bàn
                 </button>
@@ -381,25 +457,232 @@ export default function PortalPage({ adminMode = false }) {
             </div>
           )}
 
+          {activeTab === 'tiers' && !isAdmin && membership && (
+            <div className="d-flex flex-column gap-4">
+              <div className="checkout-card">
+                <div className="d-flex flex-wrap justify-content-between align-items-start gap-3 mb-3">
+                  <div>
+                    <span className="badge bg-dark text-warning rounded-pill mb-2">Coffee Nắng Rewards · 4 Mốc Hạng</span>
+                    <h3 className="h4 fw-bold mb-1">
+                      {currentTier.icon} {currentTier.name}
+                    </h3>
+                    <p className="small text-muted mb-0">
+                      Tích lũy chi tiêu hoặc số đơn để thăng hạng tự động. Hạng càng cao — đặc biệt từ <strong>🥇 Hạng Vàng</strong> và <strong>💎 Kim Cương</strong> — càng mở khóa nhiều voucher giảm sâu đến 45% và tặng đồ uống miễn phí!
+                    </p>
+                  </div>
+                  <div className="text-md-end">
+                    <div className="small text-muted">Điểm Hạt Nắng hiện có</div>
+                    <div className="fs-4 fw-bold text-warning">{portal.rewardPoints} điểm</div>
+                    <div className="small text-muted">Hệ số tích điểm: <strong>×{currentTier.pointsMultiplier}</strong></div>
+                  </div>
+                </div>
+
+                <div className="p-3 rounded-4 border bg-light mb-2">
+                  <div className="d-flex justify-content-between small fw-semibold mb-1">
+                    <span>Tiến độ thăng hạng ({membership.progressPercent}%)</span>
+                    <span>
+                      {nextTier
+                        ? `Mốc kế tiếp: ${nextTier.icon} ${nextTier.name} (${formatMoney(nextTier.minSpent)} hoặc ${nextTier.minOrders} đơn)`
+                        : 'Đã đạt cấp bậc cao nhất 💎'}
+                    </span>
+                  </div>
+                  <div className="progress" style={{ height: 12, borderRadius: 999 }}>
+                    <div
+                      className="progress-bar bg-warning"
+                      style={{ width: `${membership.progressPercent}%`, borderRadius: 999 }}
+                    />
+                  </div>
+                  {nextTier && (
+                    <div className="small text-muted mt-2">
+                      Bạn đã chi tiêu <strong>{formatMoney(portal.totalSpent)}</strong> ({portal.validOrdersCount ?? portal.totalOrdersCount} đơn hợp lệ). Chỉ cần thêm{' '}
+                      <strong className="text-dark">{formatMoney(membership.remainingSpent)}</strong> hoặc{' '}
+                      <strong className="text-dark">{membership.remainingOrders} đơn</strong> nữa để lên <strong>{nextTier.icon} {nextTier.name}</strong>!
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              <div className="row g-3">
+                {membership.tiers.map((tier) => {
+                  const tierVouchers = portal.vouchers.filter((v) => v.requiredTierId === tier.id);
+                  return (
+                    <div key={tier.id} className="col-md-6">
+                      <div
+                        className="checkout-card h-100 d-flex flex-column"
+                        style={{
+                          border: tier.isCurrent
+                            ? `2px solid ${tier.color}`
+                            : tier.isUnlocked
+                              ? '1.5px solid #16a34a'
+                              : '1px solid #e5e7eb',
+                          background: tier.isCurrent ? `${tier.bg}55` : '#fff'
+                        }}
+                      >
+                        <div className="d-flex justify-content-between align-items-start gap-2 mb-2">
+                          <div>
+                            <div className="fs-5 fw-bold" style={{ color: tier.color }}>
+                              {tier.icon} {tier.name}
+                            </div>
+                            <div className="small text-muted">
+                              {tier.minSpent === 0
+                                ? 'Mặc định khi đăng ký tài khoản'
+                                : `Đạt ${formatMoney(tier.minSpent)} hoặc ${tier.minOrders} đơn hàng`}
+                            </div>
+                          </div>
+                          {tier.isCurrent ? (
+                            <span className="badge bg-warning text-dark rounded-pill px-3 py-2">★ Hạng hiện tại</span>
+                          ) : tier.isUnlocked ? (
+                            <span className="badge bg-success rounded-pill px-3 py-2">✓ Đã đạt</span>
+                          ) : (
+                            <span className="badge bg-secondary rounded-pill px-3 py-2">🔒 Chưa mở</span>
+                          )}
+                        </div>
+
+                        <div className="small fw-semibold mb-1 mt-2">Quyền lợi mốc {tier.shortName}:</div>
+                        <ul className="small text-muted ps-3 mb-3">
+                          {tier.perks.map((perk, idx) => (
+                            <li key={idx} className="mb-1">{perk}</li>
+                          ))}
+                        </ul>
+
+                        <div className="mt-auto pt-2 border-top">
+                          <div className="small fw-bold mb-2">
+                            🎟️ Voucher mở khóa ở mốc này ({tierVouchers.length} mã):
+                          </div>
+                          <div className="d-flex flex-column gap-2">
+                            {tierVouchers.map((v) => (
+                              <div
+                                key={v.code}
+                                className="p-2 rounded-3 border bg-white d-flex justify-content-between align-items-center gap-2"
+                                style={{ opacity: v.isEligible ? 1 : 0.72 }}
+                              >
+                                <div className="min-w-0">
+                                  <div className="d-flex align-items-center gap-1 flex-wrap">
+                                    <code className="fw-bold">{v.code}</code>
+                                    <span className="small fw-semibold text-dark">{v.title}</span>
+                                  </div>
+                                  <div className="text-muted" style={{ fontSize: '0.74rem' }}>
+                                    {v.minOrder} · HSD {v.expiry}
+                                  </div>
+                                </div>
+                                {v.isEligible ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => copyVoucherCode(v.code)}
+                                    className="btn btn-sm btn-dark rounded-pill px-2 flex-shrink-0"
+                                    style={{ fontSize: '0.74rem' }}
+                                  >
+                                    📋 Copy
+                                  </button>
+                                ) : (
+                                  <span className="badge bg-light text-muted border flex-shrink-0">🔒 Khóa</span>
+                                )}
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           {activeTab === 'vouchers' && !isAdmin && (
             <div className="checkout-card">
-              <h3 className="h5 fw-bold mb-3">Kho Voucher ưu đãi</h3>
-              <div className="row g-3">
-                {portal.vouchers.map((v) => (
-                  <div className="col-md-6" key={v.code}>
-                    <div className="border rounded-3 p-3 h-100 d-flex flex-column">
-                      <div className="d-flex justify-content-between align-items-center mb-1">
-                        <code className="fw-bold fs-6">{v.code}</code>
-                        <span className={`badge ${v.isEligible ? 'bg-success' : 'bg-secondary'}`}>
-                          {v.isEligible ? 'Đủ điều kiện' : 'Chưa mở khóa'}
-                        </span>
-                      </div>
-                      <div className="fw-bold mb-1">{v.title}</div>
-                      <p className="small text-muted mb-2">{v.description}</p>
-                      <div className="mt-auto small text-muted">{v.minOrder} · HSD: {v.expiry}</div>
-                    </div>
+              <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+                <div>
+                  <h3 className="h5 fw-bold mb-0">
+                    Kho Voucher ưu đãi ({unlockedVouchersCount}/{portal.vouchers.length} đã mở khóa)
+                  </h3>
+                  <div className="small text-muted">
+                    Hạng hiện tại: <strong>{currentTier?.icon} {portal.memberTier}</strong> — lên hạng cao hơn để mở thêm voucher khủng!
                   </div>
-                ))}
+                </div>
+                <div className="btn-group btn-group-sm">
+                  <button
+                    type="button"
+                    onClick={() => setVoucherFilter('all')}
+                    className={`btn ${voucherFilter === 'all' ? 'btn-dark' : 'btn-outline-dark'}`}
+                  >
+                    Tất cả ({portal.vouchers.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setVoucherFilter('unlocked')}
+                    className={`btn ${voucherFilter === 'unlocked' ? 'btn-success' : 'btn-outline-dark'}`}
+                  >
+                    Đã mở ({unlockedVouchersCount})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setVoucherFilter('locked')}
+                    className={`btn ${voucherFilter === 'locked' ? 'btn-secondary' : 'btn-outline-dark'}`}
+                  >
+                    Chưa mở ({portal.vouchers.length - unlockedVouchersCount})
+                  </button>
+                </div>
+              </div>
+              <div className="row g-3">
+                {portal.vouchers
+                  .filter((v) =>
+                    voucherFilter === 'unlocked' ? v.isEligible : voucherFilter === 'locked' ? !v.isEligible : true
+                  )
+                  .map((v) => (
+                    <div className="col-md-6" key={v.code}>
+                      <div
+                        className="border rounded-3 p-3 h-100 d-flex flex-column"
+                        style={{
+                          background: v.isEligible ? '#fff' : '#f8fafc',
+                          borderColor: v.requiredTierId === 'gold' && v.isEligible
+                            ? '#f59e0b'
+                            : v.requiredTierId === 'diamond' && v.isEligible
+                              ? '#0284c7'
+                              : undefined
+                        }}
+                      >
+                        <div className="d-flex justify-content-between align-items-center flex-wrap gap-1 mb-1">
+                          <div className="d-flex align-items-center gap-2">
+                            <code className="fw-bold fs-6">{v.code}</code>
+                            <span className="badge bg-light text-dark border">
+                              {v.requiredTierIcon} {v.requiredTierName}
+                            </span>
+                          </div>
+                          <span className={`badge ${v.isEligible ? 'bg-success' : 'bg-secondary'}`}>
+                            {v.isEligible ? 'Đủ điều kiện' : `Cần ${v.requiredTierName}`}
+                          </span>
+                        </div>
+                        <div className="fw-bold mb-1">{v.title}</div>
+                        <p className="small text-muted mb-2">{v.description}</p>
+                        <div className="mt-auto pt-2 border-top d-flex justify-content-between align-items-center gap-2">
+                          <span className="small text-muted">{v.minOrder} · HSD: {v.expiry}</span>
+                          {v.isEligible ? (
+                            <div className="d-flex gap-1">
+                              <button
+                                type="button"
+                                onClick={() => copyVoucherCode(v.code)}
+                                className="btn btn-sm btn-outline-dark rounded-pill px-2 py-0"
+                              >
+                                📋 Copy
+                              </button>
+                              <Link to="/products" className="btn btn-sm btn-dark rounded-pill px-2 py-0">
+                                Dùng ngay
+                              </Link>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setActiveTab('tiers')}
+                              className="btn btn-sm btn-outline-secondary rounded-pill px-2 py-0"
+                            >
+                              Xem mốc mở khóa
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  ))}
               </div>
             </div>
           )}

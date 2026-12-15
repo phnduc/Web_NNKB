@@ -41,6 +41,10 @@ export default function AdminLayout() {
               <span className="admin-menu__icon">🪑</span>
               <span>Bàn &amp; Lịch đặt bàn</span>
             </NavLink>
+            <NavLink className={linkClass} to="/admin/table-qr">
+              <span className="admin-menu__icon">📱</span>
+              <span>Mã QR đặt món bàn</span>
+            </NavLink>
             <NavLink className={linkClass} to="/admin/products">
               <span className="admin-menu__icon">☕</span>
               <span>Quản lý Thực đơn</span>

@@ -2,8 +2,10 @@ import express from 'express';
 import { db, formatLocalDateTime } from '../db.js';
 import { requireAuth } from '../security/auth.js';
 import { logAudit } from '../security/audit.js';
+import { registerReservationSession, getReservationSession } from '../realtime.js';
 
 const SLOT_CONFLICT_MINUTES = 90;
+const ACTIVE_TABLE_OCCUPY_MINUTES = 120;
 
 function normalizeSlotTime(raw) {
   if (raw) {
@@ -27,7 +29,7 @@ function fmtDisplay(d) {
 }
 
 function getBookedTableIds(targetDate) {
-  const rows = db.prepare("SELECT CafeTableId, ReservationTime FROM TableReservations WHERE Status != 'Đã hủy'").all();
+  const rows = db.prepare("SELECT CafeTableId, ReservationTime FROM TableReservations WHERE Status NOT IN ('Đã hủy', 'Hoàn thành')").all();
   const targetMs = targetDate.getTime();
   const conflictMs = SLOT_CONFLICT_MINUTES * 60 * 1000;
   const booked = new Set();
@@ -40,17 +42,75 @@ function getBookedTableIds(targetDate) {
   return booked;
 }
 
+function getOccupiedTableNumbers(targetDate) {
+  const rows = db
+    .prepare(`
+      SELECT TableNumber, CreatedAt, Status
+      FROM Orders
+      WHERE TableNumber IS NOT NULL
+        AND trim(TableNumber) != ''
+        AND PaidAt IS NULL
+        AND Status NOT LIKE '%Đã thanh toán%'
+        AND Status NOT LIKE '%Hoàn thành%'
+        AND lower(Status) NOT LIKE '%hủy%'
+    `)
+    .all();
+
+  const targetMs = targetDate.getTime();
+  const nowMs = Date.now();
+  const occupyMs = ACTIVE_TABLE_OCCUPY_MINUTES * 60 * 1000;
+  const conflictMs = SLOT_CONFLICT_MINUTES * 60 * 1000;
+  const occupied = new Set();
+
+  for (const r of rows) {
+    const code = String(r.TableNumber || '').trim().toUpperCase();
+    if (!code) continue;
+    const createdMs = new Date(r.CreatedAt).getTime();
+    const nearNow = Math.abs(targetMs - nowMs) <= occupyMs;
+    const nearOrder = !Number.isNaN(createdMs) && Math.abs(targetMs - createdMs) < conflictMs;
+    if (nearNow || nearOrder) {
+      occupied.add(code);
+    }
+  }
+  return occupied;
+}
+
 export default function createReservationsRouter(io) {
   const router = express.Router();
+
+  router.get('/table/:tableNumber', (req, res) => {
+    const code = String(req.params.tableNumber || '').trim().toUpperCase();
+    if (!code) return res.status(400).json({ success: false, message: 'Mã bàn không hợp lệ.' });
+    const table = db.prepare('SELECT * FROM CafeTables WHERE upper(TableNumber) = ?').get(code);
+    if (!table) {
+      return res.status(404).json({ success: false, message: `Không tìm thấy bàn ${code}.` });
+    }
+    if (table.IsActive !== 1) {
+      return res.status(400).json({ success: false, message: `Bàn ${table.TableNumber} hiện đang tạm đóng phục vụ.` });
+    }
+    return res.json({
+      success: true,
+      table: {
+        id: table.Id,
+        tableNumber: table.TableNumber,
+        name: table.Name,
+        capacity: table.Capacity,
+        area: table.Area
+      }
+    });
+  });
 
   router.get('/availability', (req, res) => {
     const selectedTime = normalizeSlotTime(req.query.time);
     const guests = Math.max(1, Math.min(8, Number(req.query.guests) || 2));
     const tables = db.prepare('SELECT * FROM CafeTables WHERE IsActive = 1 ORDER BY TableNumber').all();
     const bookedIds = getBookedTableIds(selectedTime);
+    const occupiedNumbers = getOccupiedTableNumbers(selectedTime);
 
     const mapped = tables.map((t) => {
-      const isBooked = bookedIds.has(t.Id);
+      const isOccupied = occupiedNumbers.has(String(t.TableNumber || '').toUpperCase());
+      const isReserved = bookedIds.has(t.Id);
+      const isBooked = isReserved || isOccupied;
       const fitsGuests = t.Capacity >= guests;
       return {
         id: t.Id,
@@ -58,6 +118,7 @@ export default function createReservationsRouter(io) {
         name: t.Name,
         capacity: t.Capacity,
         area: t.Area,
+        isOccupied,
         isBooked,
         fitsGuests,
         isAvailable: !isBooked && fitsGuests
@@ -100,6 +161,13 @@ export default function createReservationsRouter(io) {
     }
 
     const bookedIds = getBookedTableIds(reservationTime);
+    const occupiedNumbers = getOccupiedTableNumbers(reservationTime);
+    if (occupiedNumbers.has(String(table.TableNumber || '').toUpperCase())) {
+      return res.status(409).json({
+        success: false,
+        message: `${table.TableNumber} hiện đang có khách ngồi gọi món. Vui lòng chọn bàn khác hoặc đặt khung giờ sau.`
+      });
+    }
     if (bookedIds.has(table.Id)) {
       return res.status(409).json({
         success: false,
@@ -120,6 +188,7 @@ export default function createReservationsRouter(io) {
       .run(table.Id, table.TableNumber, table.Name, table.Area, userEmail, customerName, phone, guestCount, resTimeStr, note, createdAt);
 
     const id = Number(info.lastInsertRowid);
+    if (req.sessionId) registerReservationSession(id, req.sessionId);
     logAudit(req, 'TABLE_RESERVED', 'Info', `Đặt bàn #${id} (${table.TableNumber} - ${table.Name}) cho ${guestCount} người lúc ${fmtDisplay(reservationTime)}.`);
 
     const payload = {
@@ -187,10 +256,14 @@ export default function createReservationsRouter(io) {
     };
 
     if (io) {
-      io.to('admins').emit('ReservationStatusUpdated', payload);
+      let target = io.to('admins');
       if (existing.UserEmail) {
-        io.to(`user:${existing.UserEmail.toLowerCase()}`).emit('ReservationStatusUpdated', payload);
+        target = target.to(`user:${existing.UserEmail.toLowerCase()}`);
+      } else {
+        const guestSid = getReservationSession(id);
+        if (guestSid) target = target.to(`session:${guestSid}`);
       }
+      target.emit('ReservationStatusUpdated', { ...payload, userEmail: existing.UserEmail || '' });
       io.emit('TableAvailabilityChanged', {
         tableId: existing.CafeTableId,
         tableNumber: existing.TableNumber,

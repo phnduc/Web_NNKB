@@ -3,14 +3,22 @@ import { useCart } from '../context/CartContext';
 import { formatMoney } from '../api';
 
 export default function CartPage() {
-  const { items, totalAmount, updateQty, removeFromCart } = useCart();
+  const { items, totalAmount, activeTable, updateQty, removeFromCart } = useCart();
 
   return (
     <>
       <section className="checkout-hero mb-4">
-        <span className="checkout-hero__eyebrow">Shopping Cart · Coffee Nắng</span>
-        <h1 className="checkout-hero__title">Giỏ hàng của bạn</h1>
-        <p className="checkout-hero__subtitle">Kiểm tra lại món đã chọn trước khi thanh toán Tiền mặt hoặc cổng VNPay an toàn.</p>
+        <span className="checkout-hero__eyebrow">
+          {activeTable ? `QR Table Order · Bàn ${activeTable.tableNumber}` : 'Shopping Cart · Coffee Nắng'}
+        </span>
+        <h1 className="checkout-hero__title">
+          {activeTable ? `Giỏ hàng — Bàn ${activeTable.tableNumber}` : 'Giỏ hàng của bạn'}
+        </h1>
+        <p className="checkout-hero__subtitle">
+          {activeTable
+            ? `Các món sẽ được chuyển trực tiếp vào quầy pha chế theo Bàn ${activeTable.tableNumber} (${activeTable.name}).`
+            : 'Kiểm tra lại món đã chọn trước khi thanh toán Tiền mặt, Chuyển khoản QR hoặc cổng VNPay an toàn.'}
+        </p>
       </section>
 
       {!items.length ? (
@@ -66,7 +74,9 @@ export default function CartPage() {
               <div className="fs-5">
                 Tổng cộng: <strong className="text-warning fs-4">{formatMoney(totalAmount)}</strong>
               </div>
-              <Link to="/checkout" className="btn btn-dark btn-lg rounded-pill px-4">Thanh toán ngay →</Link>
+              <Link to="/checkout" className="btn btn-dark btn-lg rounded-pill px-4">
+                {activeTable ? `Lên đơn Bàn ${activeTable.tableNumber} →` : 'Thanh toán ngay →'}
+              </Link>
             </div>
           </div>
         </div>

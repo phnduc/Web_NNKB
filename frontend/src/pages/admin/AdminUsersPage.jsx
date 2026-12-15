@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { apiFetch } from '../../api';
+import { apiFetch, formatMoney } from '../../api';
 import { useRealtime } from '../../context/RealtimeContext';
 
 export default function AdminUsersPage() {
@@ -51,6 +51,7 @@ export default function AdminUsersPage() {
             <thead className="table-light">
               <tr>
                 <th>Tài khoản</th>
+                <th>Hạng &amp; Chi tiêu</th>
                 <th>Vai trò</th>
                 <th>2FA</th>
                 <th>Trạng thái</th>
@@ -65,6 +66,23 @@ export default function AdminUsersPage() {
                     <td>
                       <div className="fw-semibold">{u.FullName} {isSelf && <span className="badge bg-warning text-dark">Bạn</span>}</div>
                       <div className="small text-muted">{u.Email}</div>
+                    </td>
+                    <td>
+                      {u.memberTier ? (
+                        <div>
+                          <span
+                            className="badge rounded-pill px-2 py-1"
+                            style={{ background: u.memberTierBg || '#fef3c7', color: u.memberTierColor || '#92400e' }}
+                          >
+                            {u.memberTierIcon} {u.memberTier}
+                          </span>
+                          <div className="small text-muted mt-1">
+                            {formatMoney(u.totalSpent || 0)} · {u.validOrdersCount || 0} đơn · {u.rewardPoints || 0}đ
+                          </div>
+                        </div>
+                      ) : (
+                        <span className="small text-muted">Nội bộ</span>
+                      )}
                     </td>
                     <td>
                       <select

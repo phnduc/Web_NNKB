@@ -61,6 +61,7 @@ export function initDatabase() {
       VnPayTransactionNo TEXT NULL,
       VnPayResponseCode TEXT NULL,
       PaidAt TEXT NULL,
+      TableNumber TEXT NULL,
       CreatedAt TEXT NOT NULL
     );
 
@@ -153,6 +154,9 @@ export function initDatabase() {
   }
   if (!orderCols.includes('DiscountAmount')) {
     db.exec('ALTER TABLE Orders ADD COLUMN DiscountAmount REAL NOT NULL DEFAULT 0;');
+  }
+  if (!orderCols.includes('TableNumber')) {
+    db.exec('ALTER TABLE Orders ADD COLUMN TableNumber TEXT NULL;');
   }
 
   const chatCols = db.prepare('PRAGMA table_info("ChatMessages")').all().map((c) => c.name);

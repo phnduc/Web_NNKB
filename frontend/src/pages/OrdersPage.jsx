@@ -61,8 +61,11 @@ export default function OrdersPage() {
           {data.orders.map((o) => (
             <div key={o.orderId} className="checkout-card">
               <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
-                <div>
-                  <strong className="fs-5 me-2">Đơn #{o.orderId}</strong>
+                <div className="d-flex align-items-center flex-wrap gap-2">
+                  <strong className="fs-5">Đơn #{o.orderId}</strong>
+                  {o.tableNumber && (
+                    <span className="badge bg-warning text-dark rounded-pill">🪑 Bàn {o.tableNumber}</span>
+                  )}
                   <span className="text-muted small">{formatDateTimeVi(o.createdAt)}</span>
                 </div>
                 <span className="badge bg-dark rounded-pill px-3 py-2">{o.status}</span>

@@ -17,8 +17,13 @@ export default function OrderConfirmationPage() {
     if (!order && id) {
       apiFetch(`/api/orders/${id}`).then((d) => setOrder(d.order)).catch(() => {});
     }
-    if (id && connected && socketRef.current) {
-      socketRef.current.emit('JoinOrderRoom', Number(id));
+    const socket = socketRef.current;
+    const numericId = Number(id);
+    if (id && connected && socket && Number.isInteger(numericId)) {
+      socket.emit('JoinOrderRoom', numericId);
+      return () => {
+        socket.emit('LeaveOrderRoom', numericId);
+      };
     }
   }, [id, socketRef, connected]);
 
@@ -59,7 +64,7 @@ export default function OrderConfirmationPage() {
         <div className="alert alert-danger">Giao dịch VNPay chưa hoàn tất (mã phản hồi: {vnpayCode}).</div>
       ) : showVietQr ? (
         <div className="alert alert-info">
-          🏦 Đơn hàng <strong>#{id}</strong> đã được tạo! Quét mã <strong>VietQR MBBank</strong> bên dưới để thanh toán — trạng thái sẽ tự cập nhật realtime khi nhận tiền.
+          🏦 Đơn hàng <strong>#{id}</strong> đã được tạo! Quét mã <strong>VietQR</strong> bên dưới để thanh toán — trạng thái sẽ tự cập nhật realtime khi nhận tiền.
         </div>
       ) : (
         <div className="alert alert-success">
@@ -89,7 +94,7 @@ export default function OrderConfirmationPage() {
             <div className="col-md-5 text-center">
               <img
                 src={bankTransfer.qrDataUri}
-                alt="VietQR MBBank"
+                alt="VietQR"
                 className="img-fluid border rounded-4 p-2 bg-white shadow-sm"
                 style={{ maxWidth: 230 }}
               />
@@ -134,7 +139,14 @@ export default function OrderConfirmationPage() {
       {order ? (
         <>
           <div className="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
-            <h2 className="h4 fw-bold mb-0">Đơn hàng #{order.orderId}</h2>
+            <div className="d-flex align-items-center gap-2 flex-wrap">
+              <h2 className="h4 fw-bold mb-0">Đơn hàng #{order.orderId}</h2>
+              {order.tableNumber && (
+                <span className="badge bg-warning text-dark rounded-pill px-3 py-1">
+                  🪑 Bàn {order.tableNumber}
+                </span>
+              )}
+            </div>
             <span className={`badge fs-6 ${isPaid ? 'bg-success' : 'bg-primary'}`}>{order.status}</span>
           </div>
           <div className="row g-2 small text-muted mb-3">

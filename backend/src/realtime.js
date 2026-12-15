@@ -2,8 +2,26 @@ import { db, formatLocalDateTime } from './db.js';
 import { verifyToken, AUTH_COOKIE_NAME, SID_COOKIE_NAME } from './security/auth.js';
 
 const onlineSockets = new Map();
+const reservationSessionMap = new Map();
+const orderSessionMap = new Map();
 let visitsDayKey = new Date().toISOString().slice(0, 10);
 const uniqueVisitorsToday = new Set();
+
+export function registerReservationSession(reservationId, sid) {
+  if (reservationId && sid) reservationSessionMap.set(Number(reservationId), String(sid));
+}
+
+export function getReservationSession(reservationId) {
+  return reservationSessionMap.get(Number(reservationId)) || null;
+}
+
+export function registerOrderSession(orderId, sid) {
+  if (orderId && sid) orderSessionMap.set(Number(orderId), String(sid));
+}
+
+export function getOrderSession(orderId) {
+  return orderSessionMap.get(Number(orderId)) || null;
+}
 
 function refreshDayTracker() {
   const today = new Date().toISOString().slice(0, 10);
@@ -62,39 +80,42 @@ function getConversationKey(socketUser, sid) {
 }
 
 function getAdminThreads() {
-  const rows = db
+  const latestRows = db
     .prepare(`
-      SELECT ConversationKey, CustomerDisplayName, SenderName, SenderRole, Message, SentAt, IsReadByAdmin
-      FROM ChatMessages
-      WHERE ConversationKey != ''
-      ORDER BY Id DESC
-      LIMIT 400
+      SELECT
+        m.ConversationKey,
+        m.CustomerDisplayName,
+        m.SenderName,
+        m.SenderRole,
+        m.Message,
+        m.SentAt,
+        agg.MessageCount,
+        agg.UnreadCount,
+        agg.LastId
+      FROM (
+        SELECT
+          ConversationKey,
+          MAX(Id) AS LastId,
+          COUNT(*) AS MessageCount,
+          SUM(CASE WHEN SenderRole NOT IN ('Admin', 'Staff') AND IsReadByAdmin = 0 THEN 1 ELSE 0 END) AS UnreadCount
+        FROM ChatMessages
+        WHERE ConversationKey != ''
+        GROUP BY ConversationKey
+      ) agg
+      JOIN ChatMessages m ON m.Id = agg.LastId
+      ORDER BY agg.LastId DESC
     `)
     .all();
 
-  const map = new Map();
-  for (const row of rows) {
-    const isUnreadCustomerMsg = !['Admin', 'Staff'].includes(row.SenderRole) && row.IsReadByAdmin === 0;
-    if (!map.has(row.ConversationKey)) {
-      map.set(row.ConversationKey, {
-        conversationKey: row.ConversationKey,
-        customerDisplayName: row.CustomerDisplayName || row.SenderName || 'Khách hàng',
-        lastMessage: row.Message,
-        lastSenderRole: row.SenderRole,
-        lastSentAt: row.SentAt,
-        messageCount: 1,
-        unreadCount: isUnreadCustomerMsg ? 1 : 0
-      });
-    } else {
-      const existing = map.get(row.ConversationKey);
-      existing.messageCount += 1;
-      if (isUnreadCustomerMsg) existing.unreadCount += 1;
-      if (!existing.customerDisplayName && row.CustomerDisplayName) {
-        existing.customerDisplayName = row.CustomerDisplayName;
-      }
-    }
-  }
-  return [...map.values()];
+  return latestRows.map((row) => ({
+    conversationKey: row.ConversationKey,
+    customerDisplayName: row.CustomerDisplayName || row.SenderName || 'Khách hàng',
+    lastMessage: row.Message,
+    lastSenderRole: row.SenderRole,
+    lastSentAt: row.SentAt,
+    messageCount: Number(row.MessageCount || 0),
+    unreadCount: Number(row.UnreadCount || 0)
+  }));
 }
 
 function markConversationReadByAdmin(conversationKey) {
@@ -152,6 +173,7 @@ export function attachRealtime(io) {
       socket.join('admins');
       socket.emit('AdminChatThreads', getAdminThreads());
     } else {
+      socket.join(`session:${sid}`);
       if (socketUser?.email) {
         socket.join(`user:${socketUser.email.toLowerCase()}`);
       }
@@ -165,6 +187,28 @@ export function attachRealtime(io) {
     socket.on('JoinOrderRoom', (orderId) => {
       if (Number.isInteger(Number(orderId))) {
         socket.join(`order:${Number(orderId)}`);
+      }
+    });
+
+    socket.on('LeaveOrderRoom', (orderId) => {
+      if (Number.isInteger(Number(orderId))) {
+        socket.leave(`order:${Number(orderId)}`);
+      }
+    });
+
+    socket.on('JoinTableRoom', (tableNumber) => {
+      const code = String(tableNumber || '').trim().toUpperCase();
+      for (const room of socket.rooms) {
+        if (room.startsWith('table:')) socket.leave(room);
+      }
+      if (code && !isStaffOrAdmin) {
+        socket.join(`table:${code}`);
+      }
+    });
+
+    socket.on('LeaveTableRoom', () => {
+      for (const room of socket.rooms) {
+        if (room.startsWith('table:')) socket.leave(room);
       }
     });
 

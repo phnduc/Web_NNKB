@@ -2,6 +2,18 @@ import { createContext, useContext, useEffect, useState, useCallback } from 'rea
 import { apiFetch } from '../api';
 
 const CartContext = createContext(null);
+const ACTIVE_TABLE_KEY = 'cafenang_active_table';
+
+function readStoredTable() {
+  try {
+    const raw = sessionStorage.getItem(ACTIVE_TABLE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return parsed?.tableNumber ? parsed : null;
+  } catch {
+    return null;
+  }
+}
 
 export function CartProvider({ children }) {
   const [items, setItems] = useState([]);
@@ -9,6 +21,29 @@ export function CartProvider({ children }) {
   const [totalAmount, setTotalAmount] = useState(0);
   const [vouchers, setVouchers] = useState([]);
   const [bumpTick, setBumpTick] = useState(0);
+  const [activeTable, setActiveTable] = useState(readStoredTable);
+
+  const setTableSession = useCallback((table) => {
+    if (!table?.tableNumber) {
+      setActiveTable(null);
+      try { sessionStorage.removeItem(ACTIVE_TABLE_KEY); } catch { /* ignore */ }
+      return;
+    }
+    const clean = {
+      id: table.id || null,
+      tableNumber: String(table.tableNumber).toUpperCase(),
+      name: table.name || `Bàn ${table.tableNumber}`,
+      area: table.area || '',
+      capacity: table.capacity || 2
+    };
+    setActiveTable(clean);
+    try { sessionStorage.setItem(ACTIVE_TABLE_KEY, JSON.stringify(clean)); } catch { /* ignore */ }
+  }, []);
+
+  const clearTableSession = useCallback(() => {
+    setActiveTable(null);
+    try { sessionStorage.removeItem(ACTIVE_TABLE_KEY); } catch { /* ignore */ }
+  }, []);
 
   const applyCart = (data) => {
     setItems(data.items || []);
@@ -59,7 +94,22 @@ export function CartProvider({ children }) {
   };
 
   return (
-    <CartContext.Provider value={{ items, totalCount, totalAmount, vouchers, bumpTick, refreshCart, addToCart, updateQty, removeFromCart }}>
+    <CartContext.Provider
+      value={{
+        items,
+        totalCount,
+        totalAmount,
+        vouchers,
+        bumpTick,
+        activeTable,
+        setTableSession,
+        clearTableSession,
+        refreshCart,
+        addToCart,
+        updateQty,
+        removeFromCart
+      }}
+    >
       {children}
     </CartContext.Provider>
   );

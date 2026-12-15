@@ -101,15 +101,140 @@ export const SEED_USERS = [
   { fullName: 'Admin Cà Phê Nắng', email: 'admin@cafenang.vn', password: 'Admin@CafeNang2026!', role: 'Admin' }
 ];
 
-export function buildMemberVouchers(totalOrdersCount, totalSpent) {
+export const MEMBER_TIERS = [
+  {
+    id: 'bronze',
+    rank: 0,
+    name: 'Thành viên Mới',
+    shortName: 'Hạng Mới',
+    icon: '🥉',
+    minSpent: 0,
+    minOrders: 0,
+    pointsMultiplier: 1,
+    color: '#92400e',
+    bg: '#fef3c7',
+    perks: [
+      'Tích điểm Hạt Nắng ×1 (1.000 ₫ = 1 điểm)',
+      '3 mã ưu đãi khởi đầu: giảm 20%, giảm 15k VNPay, Freeship 15k',
+      'Đặt bàn trực tuyến & theo dõi đơn realtime'
+    ]
+  },
+  {
+    id: 'silver',
+    rank: 1,
+    name: 'Thành viên Bạc',
+    shortName: 'Hạng Bạc',
+    icon: '🥈',
+    minSpent: 200000,
+    minOrders: 3,
+    pointsMultiplier: 1.2,
+    color: '#334155',
+    bg: '#e2e8f0',
+    perks: [
+      'Tích điểm Hạt Nắng ×1.2 mỗi đơn hàng',
+      'Mở khóa mã VIPHATNANG30 (Giảm 30%, tối đa 50.000 ₫)',
+      'Mở khóa mã SILVER25K (Giảm thẳng 25.000 ₫ đơn từ 100k)'
+    ]
+  },
+  {
+    id: 'gold',
+    rank: 2,
+    name: 'Thành viên Vàng',
+    shortName: 'Hạng Vàng',
+    icon: '🥇',
+    minSpent: 500000,
+    minOrders: 8,
+    pointsMultiplier: 1.5,
+    color: '#b45309',
+    bg: '#fde68a',
+    perks: [
+      'Tích điểm Hạt Nắng ×1.5 siêu tốc',
+      'Mở khóa GOLD35 (Giảm 35%, tối đa 80.000 ₫)',
+      'Mở khóa GOLD50K (Giảm thẳng 50.000 ₫ đơn từ 140k)',
+      'Mở khóa GOLDFREEDRINK (Tặng ly 45.000 ₫ đơn từ 100k)',
+      'Ưu tiên giữ bàn đẹp & pha chế nhanh giờ cao điểm'
+    ]
+  },
+  {
+    id: 'diamond',
+    rank: 3,
+    name: 'Thành viên Kim Cương',
+    shortName: 'Kim Cương',
+    icon: '💎',
+    minSpent: 1200000,
+    minOrders: 18,
+    pointsMultiplier: 2,
+    color: '#0369a1',
+    bg: '#bae6fd',
+    perks: [
+      'Tích điểm Hạt Nắng ×2 gấp đôi mọi đơn hàng',
+      'Mở khóa DIAMOND45 (Giảm 45%, tối đa 120.000 ₫)',
+      'Mở khóa DIAMOND100K (Giảm thẳng 100.000 ₫ đơn từ 220k)',
+      'Mở khóa DIAMONDFREE (Tặng miễn phí 60.000 ₫ đơn từ 80k)',
+      'Ưu tiên đặt phòng họp / ban công & hỗ trợ VIP 1-1'
+    ]
+  }
+];
+
+export function computeMembershipProfile(totalOrdersCount = 0, totalSpent = 0) {
+  const safeOrders = Math.max(0, Number(totalOrdersCount) || 0);
+  const safeSpent = Math.max(0, Number(totalSpent) || 0);
+
+  let current = MEMBER_TIERS[0];
+  for (const tier of MEMBER_TIERS) {
+    if (safeSpent >= tier.minSpent || safeOrders >= tier.minOrders) {
+      current = tier;
+    }
+  }
+
+  const next = MEMBER_TIERS.find((t) => t.rank === current.rank + 1) || null;
+  const rewardPoints = Math.floor((safeSpent / 1000) * current.pointsMultiplier);
+
+  let progressPercent = 100;
+  let remainingSpent = 0;
+  let remainingOrders = 0;
+
+  if (next) {
+    const spentSpan = Math.max(1, next.minSpent - current.minSpent);
+    const spentPct = Math.min(100, Math.max(0, Math.round(((safeSpent - current.minSpent) / spentSpan) * 100)));
+    const ordersSpan = Math.max(1, next.minOrders - current.minOrders);
+    const ordersPct = Math.min(100, Math.max(0, Math.round(((safeOrders - current.minOrders) / ordersSpan) * 100)));
+    progressPercent = Math.max(spentPct, ordersPct);
+    remainingSpent = Math.max(0, next.minSpent - safeSpent);
+    remainingOrders = Math.max(0, next.minOrders - safeOrders);
+  }
+
+  return {
+    currentTier: current,
+    nextTier: next,
+    rewardPoints,
+    progressPercent,
+    remainingSpent,
+    remainingOrders,
+    tiers: MEMBER_TIERS.map((t) => ({
+      ...t,
+      isUnlocked: current.rank >= t.rank,
+      isCurrent: current.id === t.id
+    }))
+  };
+}
+
+export function buildMemberVouchers(totalOrdersCount = 0, totalSpent = 0) {
+  const { currentTier } = computeMembershipProfile(totalOrdersCount, totalSpent);
+  const rank = currentTier.rank;
+
   return [
     {
       code: 'NANGWELCOME20',
-      title: 'Giảm 20% đơn đầu tiên',
+      title: 'Giảm 20% đơn hàng (tối đa 50k)',
       description: 'Áp dụng cho mọi đồ uống Cà Phê Phin, Espresso, Cold Brew và Trà Trái Cây.',
       minOrder: 'Đơn từ 40.000 ₫',
       expiry: '31/12/2026',
-      isEligible: true
+      requiredTierId: 'bronze',
+      requiredTierName: 'Thành viên Mới',
+      requiredTierIcon: '🥉',
+      requiredRank: 0,
+      isEligible: rank >= 0
     },
     {
       code: 'VNPAY15K',
@@ -117,23 +242,119 @@ export function buildMemberVouchers(totalOrdersCount, totalSpent) {
       description: 'Dành riêng cho khách thanh toán qua cổng VNPay an toàn có chữ ký HMAC-SHA512.',
       minOrder: 'Đơn từ 70.000 ₫',
       expiry: '31/12/2026',
-      isEligible: true
+      requiredTierId: 'bronze',
+      requiredTierName: 'Thành viên Mới',
+      requiredTierIcon: '🥉',
+      requiredRank: 0,
+      isEligible: rank >= 0
     },
     {
       code: 'FREESHIPNANG',
-      title: 'Miễn phí giao hàng nội thành',
+      title: 'Miễn phí giao hàng nội thành (-15k)',
       description: 'Giao nóng hổi trong 30 phút quanh khu vực Hoàng Quốc Việt & Cầu Giấy.',
       minOrder: 'Đơn từ 90.000 ₫',
       expiry: '31/12/2026',
-      isEligible: true
+      requiredTierId: 'bronze',
+      requiredTierName: 'Thành viên Mới',
+      requiredTierIcon: '🥉',
+      requiredRank: 0,
+      isEligible: rank >= 0
     },
     {
       code: 'VIPHATNANG30',
-      title: 'Đặc quyền Thành viên Bạc · Giảm 30%',
-      description: 'Mở khóa tự động khi đạt từ 3 đơn hàng hoặc tổng chi tiêu từ 200.000 ₫.',
+      title: 'Đặc quyền Hạng Bạc · Giảm 30%',
+      description: 'Mở khóa tự động khi đạt Thành viên Bạc (từ 200.000 ₫ hoặc 3 đơn hàng).',
       minOrder: 'Tối đa 50.000 ₫',
       expiry: '31/12/2026',
-      isEligible: totalOrdersCount >= 3 || totalSpent >= 200000
+      requiredTierId: 'silver',
+      requiredTierName: 'Thành viên Bạc',
+      requiredTierIcon: '🥈',
+      requiredRank: 1,
+      isEligible: rank >= 1
+    },
+    {
+      code: 'SILVER25K',
+      title: 'Hạng Bạc · Giảm thẳng 25.000 ₫',
+      description: 'Trừ trực tiếp 25.000 ₫ cho mọi đơn tại bàn hoặc giao hàng của Thành viên Bạc trở lên.',
+      minOrder: 'Đơn từ 100.000 ₫',
+      expiry: '31/12/2026',
+      requiredTierId: 'silver',
+      requiredTierName: 'Thành viên Bạc',
+      requiredTierIcon: '🥈',
+      requiredRank: 1,
+      isEligible: rank >= 1
+    },
+    {
+      code: 'GOLD35',
+      title: 'Đặc quyền Hạng Vàng · Giảm 35%',
+      description: 'Ưu đãi cao cấp cho Thành viên Vàng (từ 500.000 ₫ hoặc 8 đơn), giảm sâu đến 80.000 ₫.',
+      minOrder: 'Đơn từ 60.000 ₫ · Tối đa 80k',
+      expiry: '31/12/2026',
+      requiredTierId: 'gold',
+      requiredTierName: 'Thành viên Vàng',
+      requiredTierIcon: '🥇',
+      requiredRank: 2,
+      isEligible: rank >= 2
+    },
+    {
+      code: 'GOLD50K',
+      title: 'Hạng Vàng · Giảm thẳng 50.000 ₫',
+      description: 'Giảm ngay 50.000 ₫ cho đơn nhóm bạn bè, đồng nghiệp — áp dụng mọi hình thức thanh toán.',
+      minOrder: 'Đơn từ 140.000 ₫',
+      expiry: '31/12/2026',
+      requiredTierId: 'gold',
+      requiredTierName: 'Thành viên Vàng',
+      requiredTierIcon: '🥇',
+      requiredRank: 2,
+      isEligible: rank >= 2
+    },
+    {
+      code: 'GOLDFREEDRINK',
+      title: 'Hạng Vàng · Tặng 1 ly trị giá 45.000 ₫',
+      description: 'Tặng ngay 45.000 ₫ (tương đương 1 ly Cà phê muối / Bạc xỉu / Trà đào) khi gọi từ 100k.',
+      minOrder: 'Đơn từ 100.000 ₫',
+      expiry: '31/12/2026',
+      requiredTierId: 'gold',
+      requiredTierName: 'Thành viên Vàng',
+      requiredTierIcon: '🥇',
+      requiredRank: 2,
+      isEligible: rank >= 2
+    },
+    {
+      code: 'DIAMOND45',
+      title: 'Siêu VIP Kim Cương · Giảm 45%',
+      description: 'Đặc quyền cao nhất cho Thành viên Kim Cương (từ 1.200.000 ₫ hoặc 18 đơn), giảm đến 120.000 ₫.',
+      minOrder: 'Đơn từ 80.000 ₫ · Tối đa 120k',
+      expiry: '31/12/2026',
+      requiredTierId: 'diamond',
+      requiredTierName: 'Thành viên Kim Cương',
+      requiredTierIcon: '💎',
+      requiredRank: 3,
+      isEligible: rank >= 3
+    },
+    {
+      code: 'DIAMOND100K',
+      title: 'Kim Cương · Giảm thẳng 100.000 ₫',
+      description: 'Giảm ngay 100.000 ₫ cho hóa đơn tiệc nhỏ hoặc đặt nhóm tại Cà Phê Nắng.',
+      minOrder: 'Đơn từ 220.000 ₫',
+      expiry: '31/12/2026',
+      requiredTierId: 'diamond',
+      requiredTierName: 'Thành viên Kim Cương',
+      requiredTierIcon: '💎',
+      requiredRank: 3,
+      isEligible: rank >= 3
+    },
+    {
+      code: 'DIAMONDFREE',
+      title: 'Kim Cương · Tặng miễn phí 60.000 ₫',
+      description: 'Tặng ngay 60.000 ₫ cho mọi đơn từ 80.000 ₫ — thưởng thức mọi món đặc sản miễn phí.',
+      minOrder: 'Đơn từ 80.000 ₫',
+      expiry: '31/12/2026',
+      requiredTierId: 'diamond',
+      requiredTierName: 'Thành viên Kim Cương',
+      requiredTierIcon: '💎',
+      requiredRank: 3,
+      isEligible: rank >= 3
     }
   ];
 }

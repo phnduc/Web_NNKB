@@ -1,12 +1,18 @@
 import express from 'express';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import net from 'node:net';
+import QRCode from 'qrcode';
+import { BACKEND_ROOT } from '../config.js';
 import { db, formatLocalDateTime } from '../db.js';
 import { requireRole } from '../security/auth.js';
 import { logAudit, getPagedAuditLogs, getClientIp } from '../security/audit.js';
 import { blockIpRecord, unblockIpRecord } from '../security/waf.js';
 import { listBackups, createBackup, resolveBackupPath } from '../services/backup.js';
-import { CATEGORY_ORDER } from '../seedData.js';
-import { getOnlineStats } from '../realtime.js';
+import { CATEGORY_ORDER, computeMembershipProfile } from '../seedData.js';
+import { getUserSpendStats } from '../services/voucher.js';
+import { getOnlineStats, getReservationSession } from '../realtime.js';
 
 const ALLOWED_RES_STATUSES = ['Đã xác nhận', 'Đã nhận bàn', 'Hoàn thành', 'Đã hủy'];
 const ALLOWED_ROLES = ['Customer', 'Staff', 'Admin'];
@@ -14,6 +20,24 @@ const ALLOWED_ROLES = ['Customer', 'Staff', 'Admin'];
 function isSafeImageUrl(url) {
   const s = String(url || '').trim();
   return s.startsWith('https://') || s.startsWith('/');
+}
+
+function detectImageExtension(buf) {
+  if (!buf || buf.length < 12) return null;
+  // JPEG: FF D8 FF
+  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return 'jpg';
+  // PNG: 89 50 4E 47 0D 0A 1A 0A
+  if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) return 'png';
+  // GIF: 47 49 46 38
+  if (buf[0] === 0x47 && buf[1] === 0x49 && buf[2] === 0x46 && buf[3] === 0x38) return 'gif';
+  // WebP: RIFF....WEBP
+  if (
+    buf[0] === 0x52 && buf[1] === 0x49 && buf[2] === 0x46 && buf[3] === 0x46 &&
+    buf[8] === 0x57 && buf[9] === 0x45 && buf[10] === 0x42 && buf[11] === 0x50
+  ) {
+    return 'webp';
+  }
+  return null;
 }
 
 export default function createAdminRouter(io) {
@@ -296,6 +320,38 @@ export default function createAdminRouter(io) {
     });
   });
 
+  router.get('/tables/qr-codes', async (req, res) => {
+    const rawBase = String(req.query.baseUrl || '').trim().replace(/\/+$/, '');
+    const proto = req.headers['x-forwarded-proto'] || req.protocol || 'http';
+    const host = req.get('host');
+    const inferredBase = host ? `${proto}://${host}` : 'http://localhost:5126';
+    const baseUrl = /^https?:\/\/[^\s]+$/i.test(rawBase) ? rawBase : inferredBase;
+
+    const tables = db.prepare('SELECT * FROM CafeTables ORDER BY TableNumber').all();
+    const items = await Promise.all(
+      tables.map(async (t) => {
+        const orderUrl = `${baseUrl}/order/table/${encodeURIComponent(t.TableNumber)}`;
+        const qrDataUri = await QRCode.toDataURL(orderUrl, {
+          width: 300,
+          margin: 2,
+          color: { dark: '#1c1917', light: '#ffffff' }
+        });
+        return {
+          id: t.Id,
+          tableNumber: t.TableNumber,
+          name: t.Name,
+          capacity: t.Capacity,
+          area: t.Area,
+          isActive: t.IsActive === 1,
+          orderUrl,
+          qrDataUri
+        };
+      })
+    );
+
+    return res.json({ success: true, baseUrl, tables: items });
+  });
+
   router.post('/tables', (req, res) => {
     const code = String(req.body?.tableNumber || '').trim().toUpperCase();
     const name = String(req.body?.name || '').trim();
@@ -340,6 +396,7 @@ export default function createAdminRouter(io) {
       id,
       tableNumber: existing.TableNumber,
       tableName: existing.TableName,
+      userEmail: existing.UserEmail || '',
       status,
       guestCount: existing.GuestCount,
       reservationTimeDisplay: `${pad2(dt.getHours())}:${pad2(dt.getMinutes())} · ${pad2(dt.getDate())}/${pad2(dt.getMonth() + 1)}/${dt.getFullYear()}`,
@@ -347,10 +404,14 @@ export default function createAdminRouter(io) {
       updatedAt: new Date().toTimeString().slice(0, 8)
     };
     if (io) {
-      io.to('admins').emit('ReservationStatusUpdated', payload);
+      let target = io.to('admins');
       if (existing.UserEmail) {
-        io.to(`user:${existing.UserEmail.toLowerCase()}`).emit('ReservationStatusUpdated', payload);
+        target = target.to(`user:${existing.UserEmail.toLowerCase()}`);
+      } else {
+        const guestSid = getReservationSession(id);
+        if (guestSid) target = target.to(`session:${guestSid}`);
       }
+      target.emit('ReservationStatusUpdated', payload);
       io.emit('TableAvailabilityChanged', {
         tableId: existing.CafeTableId,
         tableNumber: existing.TableNumber,
@@ -364,6 +425,43 @@ export default function createAdminRouter(io) {
   router.get('/products', (req, res) => {
     const products = db.prepare('SELECT * FROM Products ORDER BY Id').all();
     return res.json({ categories: CATEGORY_ORDER, products });
+  });
+
+  router.post('/products/upload-image', (req, res) => {
+    const dataUrl = String(req.body?.dataUrl || '').trim();
+    const match = /^data:image\/(jpeg|jpg|png|webp|gif);base64,([A-Za-z0-9+/=\s]+)$/i.exec(dataUrl);
+    if (!match) {
+      return res.status(400).json({
+        success: false,
+        message: 'Định dạng ảnh không hợp lệ. Chỉ hỗ trợ JPG, PNG, WebP hoặc GIF.'
+      });
+    }
+
+    const base64Body = match[2].replace(/\s+/g, '');
+    const buf = Buffer.from(base64Body, 'base64');
+    if (buf.length < 32 || buf.length > 5 * 1024 * 1024) {
+      return res.status(400).json({
+        success: false,
+        message: 'Dung lượng ảnh không hợp lệ (tối đa 5MB).'
+      });
+    }
+
+    const realExt = detectImageExtension(buf);
+    if (!realExt) {
+      return res.status(400).json({
+        success: false,
+        message: 'Tệp tải lên không phải ảnh hợp lệ (kiểm tra magic bytes thất bại).'
+      });
+    }
+
+    const uploadDir = path.join(BACKEND_ROOT, 'data', 'uploads', 'products');
+    fs.mkdirSync(uploadDir, { recursive: true });
+    const fileName = `prod-${Date.now()}-${crypto.randomBytes(6).toString('hex')}.${realExt}`;
+    fs.writeFileSync(path.join(uploadDir, fileName), buf);
+
+    const imageUrl = `/api/uploads/products/${fileName}`;
+    logAudit(req, 'PRODUCT_IMAGE_UPLOADED', 'Info', `Admin tải lên ảnh sản phẩm mới: ${fileName} (${Math.round(buf.length / 1024)} KB).`);
+    return res.status(201).json({ success: true, imageUrl, message: 'Đã tải ảnh lên thành công.' });
   });
 
   router.post('/products', (req, res) => {
@@ -398,8 +496,12 @@ export default function createAdminRouter(io) {
 
     db.prepare('UPDATE Products SET Name = ?, Category = ?, Description = ?, Price = ?, ImageUrl = ? WHERE Id = ?').run(name, category, description, price, imageUrl, id);
     logAudit(req, 'PRODUCT_UPDATED', 'Info', `Admin cập nhật sản phẩm #${id}: ${name} (${price.toLocaleString('vi-VN')} ₫).`);
-    if (io) io.emit('MenuUpdated', { action: 'updated', productId: id, name, category, price, message: `Món "${name}" vừa cập nhật giá ${price.toLocaleString('vi-VN')} ₫.` });
-    return res.json({ success: true, message: `Đã cập nhật sản phẩm #${id}.` });
+    const updateMsg =
+      existing.ImageUrl !== imageUrl && existing.Price === price
+        ? `Món "${name}" vừa cập nhật hình ảnh mới.`
+        : `Món "${name}" vừa được cập nhật (${price.toLocaleString('vi-VN')} ₫).`;
+    if (io) io.emit('MenuUpdated', { action: 'updated', productId: id, name, category, price, imageUrl, message: updateMsg });
+    return res.json({ success: true, message: `Đã cập nhật sản phẩm "${name}".` });
   });
 
   router.delete('/products/:id', (req, res) => {
@@ -414,9 +516,26 @@ export default function createAdminRouter(io) {
 
   // 4. Quản lý Người dùng & RBAC
   router.get('/users', (req, res) => {
-    const users = db
+    const rawUsers = db
       .prepare('SELECT Id, FullName, Email, Role, CreatedAt, PasswordChangedAt, IsTwoFactorEnabled, IsActive, FailedLoginCount, LockoutEndUtc FROM Users ORDER BY Role, Email')
       .all();
+    const users = rawUsers.map((u) => {
+      if (u.Role !== 'Customer') {
+        return { ...u, memberTier: null, totalSpent: 0, validOrdersCount: 0, rewardPoints: 0 };
+      }
+      const { totalOrdersCount, totalSpent } = getUserSpendStats(u.Email);
+      const profile = computeMembershipProfile(totalOrdersCount, totalSpent);
+      return {
+        ...u,
+        memberTier: profile.currentTier.name,
+        memberTierIcon: profile.currentTier.icon,
+        memberTierBg: profile.currentTier.bg,
+        memberTierColor: profile.currentTier.color,
+        totalSpent,
+        validOrdersCount: totalOrdersCount,
+        rewardPoints: profile.rewardPoints
+      };
+    });
     return res.json({ users, currentUserId: req.user.id });
   });
 

@@ -11,6 +11,7 @@ import {
 } from '../services/vnpay.js';
 import { evaluateVoucher, listCheckoutVouchers } from '../services/voucher.js';
 import { buildOrderVietQrInfo, getBankTransferConfig, verifySePayWebhookAuth } from '../services/vietqr.js';
+import { registerOrderSession, getOrderSession } from '../realtime.js';
 
 const MIN_QTY = 1;
 const MAX_QTY = 20;
@@ -31,30 +32,57 @@ export default function createCartRouter(io) {
     if (!io) return;
     io.to('admins').emit('NewOrderReceived', {
       orderId: order.orderId,
+      tableNumber: order.tableNumber || '',
       customerName: order.customerName,
       userEmail: order.userEmail || '(Chưa gắn email)',
       paymentMethod: order.paymentMethod,
       isVnPay: order.paymentMethod === 'VNPay',
       total: order.total,
       status: order.status,
+      items: order.items || [],
       createdAt: order.createdAt
     });
+    if (order.tableNumber) {
+      io.emit('TableAvailabilityChanged', {
+        tableNumber: order.tableNumber,
+        orderId: order.orderId,
+        reason: 'table_order_created'
+      });
+    }
   }
 
   function broadcastOrderStatusUpdated(order) {
     if (!io) return;
+    const isPaid = Boolean(order.paidAt) || String(order.status || '').includes('Đã thanh toán');
     const payload = {
       orderId: order.orderId,
+      tableNumber: order.tableNumber || '',
+      userEmail: order.userEmail || '',
       status: order.status,
       transactionNo: order.vnpayTransactionNo || null,
       paidAt: order.paidAt || null,
-      isPaid: Boolean(order.paidAt) || String(order.status || '').includes('Đã thanh toán'),
+      isPaid,
       updatedAt: new Date().toTimeString().slice(0, 8)
     };
-    io.to(`order:${order.orderId}`).emit('OrderStatusUpdated', payload);
-    io.to('admins').emit('OrderStatusUpdated', payload);
+    let target = io.to('admins').to(`order:${order.orderId}`);
+    if (order.tableNumber) {
+      target = target.to(`table:${String(order.tableNumber).toUpperCase()}`);
+    }
     if (order.userEmail) {
-      io.to(`user:${order.userEmail.toLowerCase()}`).emit('OrderStatusUpdated', payload);
+      target = target.to(`user:${order.userEmail.toLowerCase()}`);
+    } else {
+      const guestSid = getOrderSession(order.orderId);
+      if (guestSid) target = target.to(`session:${guestSid}`);
+    }
+    target.emit('OrderStatusUpdated', payload);
+
+    if (order.tableNumber && isPaid) {
+      io.emit('TableAvailabilityChanged', {
+        tableNumber: order.tableNumber,
+        orderId: order.orderId,
+        status: order.status,
+        reason: 'table_order_paid'
+      });
     }
   }
 
@@ -155,21 +183,47 @@ export default function createCartRouter(io) {
       return res.status(400).json({ success: false, message: 'Giỏ hàng đang trống.' });
     }
 
-    const customerName = String(req.body?.customerName || '').trim();
-    const phone = String(req.body?.phone || '').trim();
-    const address = String(req.body?.address || '').trim();
+    const rawTableNumber = String(req.body?.tableNumber || '').trim().toUpperCase();
+    let tableRow = null;
+    if (rawTableNumber) {
+      tableRow = db.prepare('SELECT * FROM CafeTables WHERE upper(TableNumber) = ?').get(rawTableNumber);
+      if (!tableRow) {
+        return res.status(400).json({ success: false, message: `Không tìm thấy bàn ${rawTableNumber}.` });
+      }
+      if (tableRow.IsActive !== 1) {
+        return res.status(400).json({ success: false, message: `Bàn ${tableRow.TableNumber} hiện đang tạm đóng phục vụ.` });
+      }
+    }
+
+    const isTableOrder = Boolean(tableRow);
+    const tableNumber = tableRow ? tableRow.TableNumber : null;
+    const rawCustomerName = String(req.body?.customerName || '').trim();
+    const customerName = rawCustomerName || (isTableOrder ? `Khách bàn ${tableNumber}` : '');
+    const rawPhone = String(req.body?.phone || '').trim();
+    const phone = rawPhone || (isTableOrder ? 'Tại quán' : '');
+    const note = String(req.body?.note || '').trim().slice(0, 200);
+    const rawAddress = String(req.body?.address || '').trim();
+    const address = isTableOrder
+      ? `Tại quán · ${tableRow.TableNumber} (${tableRow.Name} - ${tableRow.Area})${note ? ` · Ghi chú: ${note}` : ''}`
+      : rawAddress;
     const rawPayMethod = String(req.body?.paymentMethod || 'Tiền mặt');
     const paymentMethod =
       rawPayMethod === 'VNPay'
         ? 'VNPay'
         : rawPayMethod === 'VietQR'
-          ? 'Chuyển khoản (MBBank)'
+          ? 'Chuyển khoản'
           : 'Tiền mặt';
     const rawVoucherCode = String(req.body?.voucherCode || '').trim();
 
     if (customerName.length < 2) return res.status(400).json({ success: false, message: 'Vui lòng nhập họ tên người nhận.' });
-    if (!/^0\d{8,10}$/.test(phone)) return res.status(400).json({ success: false, message: 'Số điện thoại không hợp lệ (bắt đầu bằng 0, 9–11 số).' });
-    if (address.length < 5) return res.status(400).json({ success: false, message: 'Vui lòng nhập địa chỉ giao hàng chi tiết.' });
+    if (isTableOrder) {
+      if (rawPhone && !/^0\d{8,10}$/.test(rawPhone)) {
+        return res.status(400).json({ success: false, message: 'Số điện thoại không hợp lệ (bắt đầu bằng 0, 9–11 số).' });
+      }
+    } else {
+      if (!/^0\d{8,10}$/.test(phone)) return res.status(400).json({ success: false, message: 'Số điện thoại không hợp lệ (bắt đầu bằng 0, 9–11 số).' });
+      if (address.length < 5) return res.status(400).json({ success: false, message: 'Vui lòng nhập địa chỉ giao hàng chi tiết.' });
+    }
 
     // Đối chiếu lại giá gốc từ Database (chống giả mạo giá Session)
     const verifiedItems = [];
@@ -210,6 +264,15 @@ export default function createCartRouter(io) {
 
     const total = Math.max(0, subtotal - discountAmount);
 
+    const rememberGuestOrder = (orderId) => {
+      if (!Array.isArray(req.sessionStore.guestOrderIds)) req.sessionStore.guestOrderIds = [];
+      if (!req.sessionStore.guestOrderIds.includes(orderId)) {
+        req.sessionStore.guestOrderIds.push(orderId);
+      }
+      if (req.sessionId) registerOrderSession(orderId, req.sessionId);
+    };
+    const tableTag = tableNumber ? `, bàn ${tableNumber}` : '';
+
     if (paymentMethod === 'VNPay') {
       const mode = getVnPayMode();
       if (!mode.isConfigured) {
@@ -218,22 +281,23 @@ export default function createCartRouter(io) {
 
       const info = db
         .prepare(`
-          INSERT INTO Orders (UserEmail, CustomerName, Phone, Address, PaymentMethod, Status, VoucherCode, DiscountAmount, CreatedAt)
-          VALUES (?, ?, ?, ?, 'VNPay', 'Chờ thanh toán VNPay', ?, ?, ?)
+          INSERT INTO Orders (UserEmail, CustomerName, Phone, Address, PaymentMethod, Status, VoucherCode, DiscountAmount, TableNumber, CreatedAt)
+          VALUES (?, ?, ?, ?, 'VNPay', 'Chờ thanh toán VNPay', ?, ?, ?, ?)
         `)
-        .run(userEmail, customerName, phone, address, appliedVoucherCode, discountAmount, createdAt);
+        .run(userEmail, customerName, phone, address, appliedVoucherCode, discountAmount, tableNumber, createdAt);
       const orderId = Number(info.lastInsertRowid);
+      rememberGuestOrder(orderId);
       const insertItem = db.prepare('INSERT INTO OrderItems (OrderId, ProductId, Name, Price, Quantity) VALUES (?, ?, ?, ?, ?)');
       for (const it of verifiedItems) {
         insertItem.run(orderId, it.productId, it.name, it.price, it.quantity);
       }
 
       const orderObj = {
-        orderId, userEmail, customerName, phone, address, paymentMethod,
+        orderId, userEmail, customerName, phone, address, tableNumber: tableNumber || '', paymentMethod,
         status: 'Chờ thanh toán VNPay', voucherCode: appliedVoucherCode || '', discountAmount, subtotal, total,
         createdAt, items: verifiedItems
       };
-      logAudit(req, 'ORDER_CREATED', 'Info', `Tạo đơn hàng #${orderId} (VNPay, tổng ${total.toLocaleString('vi-VN')} ₫${appliedVoucherCode ? `, voucher ${appliedVoucherCode}` : ''}).`);
+      logAudit(req, 'ORDER_CREATED', 'Info', `Tạo đơn hàng #${orderId} (VNPay${tableTag}, tổng ${total.toLocaleString('vi-VN')} ₫${appliedVoucherCode ? `, voucher ${appliedVoucherCode}` : ''}).`);
       broadcastOrderCreated(orderObj);
       req.sessionStore.cart = [];
 
@@ -241,25 +305,26 @@ export default function createCartRouter(io) {
       return res.json({ success: true, redirectUrl: paymentUrl, order: orderObj });
     }
 
-    if (paymentMethod === 'Chuyển khoản (MBBank)') {
+    if (paymentMethod === 'Chuyển khoản') {
       const info = db
         .prepare(`
-          INSERT INTO Orders (UserEmail, CustomerName, Phone, Address, PaymentMethod, Status, VoucherCode, DiscountAmount, CreatedAt)
-          VALUES (?, ?, ?, ?, 'Chuyển khoản (MBBank)', 'Chờ chuyển khoản (MBBank)', ?, ?, ?)
+          INSERT INTO Orders (UserEmail, CustomerName, Phone, Address, PaymentMethod, Status, VoucherCode, DiscountAmount, TableNumber, CreatedAt)
+          VALUES (?, ?, ?, ?, 'Chuyển khoản', 'Chờ chuyển khoản', ?, ?, ?, ?)
         `)
-        .run(userEmail, customerName, phone, address, appliedVoucherCode, discountAmount, createdAt);
+        .run(userEmail, customerName, phone, address, appliedVoucherCode, discountAmount, tableNumber, createdAt);
       const orderId = Number(info.lastInsertRowid);
+      rememberGuestOrder(orderId);
       const insertItem = db.prepare('INSERT INTO OrderItems (OrderId, ProductId, Name, Price, Quantity) VALUES (?, ?, ?, ?, ?)');
       for (const it of verifiedItems) {
         insertItem.run(orderId, it.productId, it.name, it.price, it.quantity);
       }
 
       const orderObj = {
-        orderId, userEmail, customerName, phone, address, paymentMethod,
-        status: 'Chờ chuyển khoản (MBBank)', voucherCode: appliedVoucherCode || '', discountAmount, subtotal, total,
+        orderId, userEmail, customerName, phone, address, tableNumber: tableNumber || '', paymentMethod,
+        status: 'Chờ chuyển khoản', voucherCode: appliedVoucherCode || '', discountAmount, subtotal, total,
         createdAt, items: verifiedItems
       };
-      logAudit(req, 'ORDER_CREATED', 'Info', `Tạo đơn hàng #${orderId} (Chuyển khoản MBBank, tổng ${total.toLocaleString('vi-VN')} ₫${appliedVoucherCode ? `, voucher ${appliedVoucherCode}` : ''}).`);
+      logAudit(req, 'ORDER_CREATED', 'Info', `Tạo đơn hàng #${orderId} (Chuyển khoản${tableTag}, tổng ${total.toLocaleString('vi-VN')} ₫${appliedVoucherCode ? `, voucher ${appliedVoucherCode}` : ''}).`);
       broadcastOrderCreated(orderObj);
       req.sessionStore.cart = [];
 
@@ -270,22 +335,23 @@ export default function createCartRouter(io) {
     // Tiền mặt
     const info = db
       .prepare(`
-        INSERT INTO Orders (UserEmail, CustomerName, Phone, Address, PaymentMethod, Status, VoucherCode, DiscountAmount, CreatedAt)
-        VALUES (?, ?, ?, ?, 'Tiền mặt', 'Đang xử lý', ?, ?, ?)
+        INSERT INTO Orders (UserEmail, CustomerName, Phone, Address, PaymentMethod, Status, VoucherCode, DiscountAmount, TableNumber, CreatedAt)
+        VALUES (?, ?, ?, ?, 'Tiền mặt', 'Đang xử lý', ?, ?, ?, ?)
       `)
-      .run(userEmail, customerName, phone, address, appliedVoucherCode, discountAmount, createdAt);
+      .run(userEmail, customerName, phone, address, appliedVoucherCode, discountAmount, tableNumber, createdAt);
     const orderId = Number(info.lastInsertRowid);
+    rememberGuestOrder(orderId);
     const insertItem = db.prepare('INSERT INTO OrderItems (OrderId, ProductId, Name, Price, Quantity) VALUES (?, ?, ?, ?, ?)');
     for (const it of verifiedItems) {
       insertItem.run(orderId, it.productId, it.name, it.price, it.quantity);
     }
 
     const orderObj = {
-      orderId, userEmail, customerName, phone, address, paymentMethod,
+      orderId, userEmail, customerName, phone, address, tableNumber: tableNumber || '', paymentMethod,
       status: 'Đang xử lý', voucherCode: appliedVoucherCode || '', discountAmount, subtotal, total,
       createdAt, items: verifiedItems
     };
-    logAudit(req, 'ORDER_CREATED', 'Info', `Tạo đơn hàng #${orderId} (Tiền mặt, tổng ${total.toLocaleString('vi-VN')} ₫${appliedVoucherCode ? `, voucher ${appliedVoucherCode}` : ''}).`);
+    logAudit(req, 'ORDER_CREATED', 'Info', `Tạo đơn hàng #${orderId} (Tiền mặt${tableTag}, tổng ${total.toLocaleString('vi-VN')} ₫${appliedVoucherCode ? `, voucher ${appliedVoucherCode}` : ''}).`);
     broadcastOrderCreated(orderObj);
     req.sessionStore.cart = [];
 
@@ -385,6 +451,7 @@ export default function createCartRouter(io) {
 
     broadcastOrderStatusUpdated({
       orderId,
+      tableNumber: orderRow.TableNumber || '',
       userEmail: orderRow.UserEmail,
       status: newStatus,
       vnpayTransactionNo: transactionNo,
@@ -427,7 +494,14 @@ export default function createCartRouter(io) {
       paidAt,
       orderId
     );
-    broadcastOrderStatusUpdated({ orderId, userEmail: orderRow.UserEmail, status: newStatus, vnpayTransactionNo: transactionNo, paidAt });
+    broadcastOrderStatusUpdated({
+      orderId,
+      tableNumber: orderRow.TableNumber || '',
+      userEmail: orderRow.UserEmail,
+      status: newStatus,
+      vnpayTransactionNo: transactionNo,
+      paidAt
+    });
     return res.json({ RspCode: '00', Message: 'Confirm Success' });
   });
 
@@ -549,7 +623,7 @@ export function createSePayWebhookHandler(io) {
     }
 
     const paidAt = formatLocalDateTime(new Date());
-    const newStatus = 'Đã thanh toán (Chuyển khoản MBBank)';
+    const newStatus = 'Đã thanh toán';
     db.prepare('UPDATE Orders SET Status = ?, VnPayTransactionNo = ?, PaidAt = ? WHERE OrderId = ?').run(
       newStatus,
       refCode,
@@ -561,24 +635,40 @@ export function createSePayWebhookHandler(io) {
       req,
       'BANK_TRANSFER_PAID_AUTO',
       'Info',
-      `SePay tự động xác nhận chuyển khoản MBBank cho đơn #${orderId} (+${amount.toLocaleString('vi-VN')}₫, mã ${refCode}).`
+      `SePay tự động xác nhận chuyển khoản cho đơn #${orderId}${orderRow.TableNumber ? ` (Bàn ${orderRow.TableNumber} tự động mở lại)` : ''} (+${amount.toLocaleString('vi-VN')}₫, mã ${refCode}).`
     );
 
     if (io) {
       const payload = {
         orderId,
+        tableNumber: orderRow.TableNumber || '',
+        userEmail: orderRow.UserEmail || '',
         status: newStatus,
         transactionNo: refCode,
         paidAt,
         isPaid: true,
         updatedAt: new Date().toTimeString().slice(0, 8)
       };
-      io.to(`order:${orderId}`).emit('OrderStatusUpdated', payload);
-      io.to('admins').emit('OrderStatusUpdated', payload);
-      if (orderRow.UserEmail) {
-        io.to(`user:${orderRow.UserEmail.toLowerCase()}`).emit('OrderStatusUpdated', payload);
+      let target = io.to('admins').to(`order:${orderId}`);
+      if (orderRow.TableNumber) {
+        target = target.to(`table:${String(orderRow.TableNumber).toUpperCase()}`);
       }
+      if (orderRow.UserEmail) {
+        target = target.to(`user:${orderRow.UserEmail.toLowerCase()}`);
+      } else {
+        const guestSid = getOrderSession(orderId);
+        if (guestSid) target = target.to(`session:${guestSid}`);
+      }
+      target.emit('OrderStatusUpdated', payload);
       io.to('admins').emit('RevenueUpdated', { reason: 'bank_transfer_paid', orderId });
+      if (orderRow.TableNumber) {
+        io.emit('TableAvailabilityChanged', {
+          tableNumber: orderRow.TableNumber,
+          orderId,
+          status: newStatus,
+          reason: 'table_order_paid'
+        });
+      }
     }
 
     return res.json({ success: true, orderId, status: newStatus });

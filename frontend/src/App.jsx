@@ -19,11 +19,13 @@ import LoginPage from './pages/LoginPage';
 import RegisterPage from './pages/RegisterPage';
 import AccessDeniedPage from './pages/AccessDeniedPage';
 import PortalPage from './pages/PortalPage';
+import TableQrLandingPage from './pages/TableQrLandingPage';
 
 import AdminDashboardPage from './pages/admin/AdminDashboardPage';
 import AdminRevenuePage from './pages/admin/AdminRevenuePage';
 import AdminOrdersPage from './pages/admin/AdminOrdersPage';
 import AdminReservationsPage from './pages/admin/AdminReservationsPage';
+import AdminTableQrPage from './pages/admin/AdminTableQrPage';
 import AdminProductsPage from './pages/admin/AdminProductsPage';
 import AdminUsersPage from './pages/admin/AdminUsersPage';
 import AdminSecurityPage from './pages/admin/AdminSecurityPage';
@@ -60,6 +62,7 @@ export default function App() {
                 <Route path="/register" element={<RegisterPage />} />
                 <Route path="/access-denied" element={<AccessDeniedPage />} />
                 <Route path="/portal" element={<PortalPage />} />
+                <Route path="/order/table/:tableNumber" element={<TableQrLandingPage />} />
                 <Route
                   path="/staff/orders"
                   element={
@@ -83,6 +86,7 @@ export default function App() {
                 <Route path="revenue" element={<AdminRevenuePage />} />
                 <Route path="orders" element={<AdminOrdersPage />} />
                 <Route path="reservations" element={<AdminReservationsPage />} />
+                <Route path="table-qr" element={<AdminTableQrPage />} />
                 <Route path="products" element={<AdminProductsPage />} />
                 <Route path="users" element={<AdminUsersPage />} />
                 <Route path="security" element={<AdminSecurityPage />} />

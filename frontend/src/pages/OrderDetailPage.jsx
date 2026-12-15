@@ -19,8 +19,13 @@ export default function OrderDetailPage() {
   }, [id]);
 
   useEffect(() => {
-    if (id && connected && socketRef.current) {
-      socketRef.current.emit('JoinOrderRoom', Number(id));
+    const socket = socketRef.current;
+    const numericId = Number(id);
+    if (id && connected && socket && Number.isInteger(numericId)) {
+      socket.emit('JoinOrderRoom', numericId);
+      return () => {
+        socket.emit('LeaveOrderRoom', numericId);
+      };
     }
   }, [id, socketRef, connected]);
 
@@ -96,7 +101,12 @@ export default function OrderDetailPage() {
   return (
     <div className="checkout-card mx-auto" style={{ maxWidth: 780 }}>
       <div className="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
-        <h2 className="fw-bold mb-0">Chi tiết đơn hàng #{order.orderId}</h2>
+        <div className="d-flex align-items-center gap-2 flex-wrap">
+          <h2 className="fw-bold mb-0">Chi tiết đơn hàng #{order.orderId}</h2>
+          {order.tableNumber && (
+            <span className="badge bg-warning text-dark rounded-pill px-3 py-2">🪑 Bàn {order.tableNumber}</span>
+          )}
+        </div>
         <span className={`badge fs-6 ${isPaid || isCompleted ? 'bg-success' : isCancelled ? 'bg-danger' : 'bg-primary'}`}>
           {order.status}
         </span>
@@ -118,7 +128,7 @@ export default function OrderDetailPage() {
             <strong className="text-warning fs-5">{formatMoney(order.total)}</strong>
           </div>
           <p className="small text-muted mb-3">
-            Bạn có thể bấm nút bên dưới để mở lại cổng thanh toán VNPay (tạo link mới an toàn có hạn 15 phút) hoặc đổi sang quét mã VietQR MBBank.
+            Bạn có thể bấm nút bên dưới để mở lại cổng thanh toán VNPay (tạo link mới an toàn có hạn 15 phút) hoặc đổi sang quét mã VietQR.
           </p>
           <div className="d-flex flex-wrap gap-2">
             <button
@@ -131,7 +141,7 @@ export default function OrderDetailPage() {
             </button>
             {!showQrAlt && (
               <button type="button" onClick={() => setShowQrAlt(true)} className="btn btn-outline-primary rounded-pill px-3">
-                Hoặc quét VietQR MBBank
+                Hoặc quét VietQR
               </button>
             )}
           </div>
@@ -142,7 +152,7 @@ export default function OrderDetailPage() {
         <div className="border rounded-4 p-4 mb-4" style={{ background: '#f8fafc' }}>
           <div className="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
             <div>
-              <span className="badge bg-primary mb-1">VietQR · Thanh toán chuyển khoản MBBank</span>
+              <span className="badge bg-primary mb-1">Chuyển khoản ngân hàng</span>
               <h3 className="h5 fw-bold mb-0">{bankTransfer.bankName}</h3>
             </div>
             <span className="realtime-pill realtime-pill--live">
@@ -207,7 +217,7 @@ export default function OrderDetailPage() {
           <span className="small">Đơn hàng đang chọn <strong>Tiền mặt</strong> và chưa thanh toán. Bạn muốn thanh toán online ngay?</span>
           <div className="d-flex flex-wrap gap-2">
             <button type="button" onClick={() => setShowQrAlt(true)} className="btn btn-sm btn-primary rounded-pill px-3">
-              Quét VietQR MBBank
+              Chuyển khoản ngân hàng
             </button>
             <button type="button" disabled={retryingVnPay} onClick={handleRetryVnPay} className="btn btn-sm btn-success rounded-pill px-3">
               Thanh toán VNPay

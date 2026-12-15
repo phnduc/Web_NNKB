@@ -156,7 +156,7 @@ export default function ReservationModal({ open, initialTime = '', initialGuests
                 <div className="d-flex justify-content-between align-items-center mb-1">
                   <span className="badge bg-dark">{t.tableNumber}</span>
                   <span className={`badge ${t.isBooked ? 'bg-danger' : t.fitsGuests ? 'bg-success' : 'bg-secondary'}`}>
-                    {t.isBooked ? 'Đã đặt' : t.fitsGuests ? 'Trống' : `Tối đa ${t.capacity}`}
+                    {t.isOccupied ? 'Đang có khách' : t.isBooked ? 'Đã đặt' : t.fitsGuests ? 'Trống' : `Tối đa ${t.capacity}`}
                   </span>
                 </div>
                 <div className="small fw-semibold text-truncate">{t.name}</div>
